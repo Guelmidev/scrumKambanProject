@@ -1,0 +1,29 @@
+spring:
+  datasource:
+    url: jdbc:h2:mem:testdb;MODE=PostgreSQL;DATABASE_TO_LOWER=TRUE;DEFAULT_NULL_ORDERING=HIGH
+    driver-class-name: org.h2.Driver
+    username: sa
+    password: ""
+  jpa:
+    hibernate:
+      ddl-auto: create-drop
+  flyway:
+    enabled: false
+  security:
+    oauth2:
+      client:
+        registration:
+          google:
+            client-id: test-google-client-id
+            client-secret: test-google-client-secret
+
+app:
+  jwt:
+    secret: test-secret-key-that-is-at-least-32-bytes-long-for-hs256
+    expiration-seconds: 86400
+  frontend-url: http://localhost:5173
+  cors:
+    allowed-origin: http://localhost:5173
+  cookie:
+    name: ao_session
+    secure: false

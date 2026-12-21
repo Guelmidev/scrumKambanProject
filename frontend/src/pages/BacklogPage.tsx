@@ -1,0 +1,609 @@
+import { useCallback, useEffect, useMemo, useState, type FormEvent } from 'react';
+import { Link } from 'react-router-dom';
+import {
+  AlertOctagon,
+  ArrowDown,
+  ArrowUp,
+  ListTodo,
+  Loader2,
+  Plus,
+} from 'lucide-react';
+import { itemApi, sprintApi } from '../api/endpoints';
+import { useWorkspace } from '../context/WorkspaceContext';
+import { useToast } from '../components/ToastProvider';
+import { TaskDetailDrawer } from '../components/TaskDetailDrawer';
+import {
+  canManageItems,
+  FIBONACCI_POINTS,
+  getInitials,
+  isStoryPointsEnabled,
+  METHODOLOGY_LABELS,
+  PRIORITY_LABELS,
+  SPRINT_STATUS_LABELS,
+  STATUS_LABELS,
+  TYPE_LABELS,
+} from '../utils/methodology';
+import type {
+  BacklogItem,
+  ItemStatus,
+  ItemType,
+  Sprint,
+} from '../types/api';
+
+const TYPE_BADGE_CLASSES: Record<ItemType, string> = {
+  STORY: 'border-sky-200 bg-sky-50 text-sky-800 dark:border-sky-900/70 dark:bg-sky-950/40 dark:text-sky-300',
+  BUG: 'border-amber-200 bg-amber-50 text-amber-800 dark:border-amber-900/70 dark:bg-amber-950/40 dark:text-amber-300',
+  TASK: 'border-border-subtle bg-app text-text-secondary',
+};
+
+export function BacklogPage() {
+  const { selectedTeam, selectedProject, loadingProject, searchQuery, openModal } = useWorkspace();
+  const { showError, showSuccess, showUndo } = useToast();
+
+  const [items, setItems] = useState<BacklogItem[]>([]);
+  const [sprints, setSprints] = useState<Sprint[]>([]);
+  const [loading, setLoading] = useState(false);
+  const [scopeFilter, setScopeFilter] = useState<string>('ALL'); // ALL | BACKLOG_ONLY | sprintId
+  const [activeItemId, setActiveItemId] = useState<string | null>(null);
+
+  const [creating, setCreating] = useState(false);
+  const [newTitle, setNewTitle] = useState('');
+  const [newType, setNewType] = useState<ItemType>('TASK');
+  const [newSprintId, setNewSprintId] = useState('');
+  const [showQuickCreate, setShowQuickCreate] = useState(false);
+
+  const isScrum = selectedProject?.methodology === 'SCRUM';
+  const showPoints = selectedProject ? isStoryPointsEnabled(selectedProject.methodology) : false;
+  const canEdit = canManageItems(selectedProject?.myRole);
+
+  const loadData = useCallback(async () => {
+    if (!selectedProject?.id) {
+      setItems([]);
+      setSprints([]);
+      return;
+    }
+    setLoading(true);
+    try {
+      const [itemsData, sprintsData] = await Promise.all([
+        itemApi.listItems(selectedProject.id),
+        isScrum ? sprintApi.listSprints(selectedProject.id) : Promise.resolve([]),
+      ]);
+      setItems(itemsData);
+      setSprints(sprintsData);
+    } catch (err) {
+      showError(err, 'No se pudo cargar el backlog.');
+    } finally {
+      setLoading(false);
+    }
+  }, [selectedProject?.id, isScrum, showError]);
+
+  useEffect(() => {
+    void loadData();
+  }, [loadData]);
+
+  const plannedSprints = useMemo(
+    () => sprints.filter((s) => s.status === 'PLANNED'),
+    [sprints]
+  );
+
+  const assignableSprints = useMemo(
+    () => sprints.filter((s) => s.status === 'PLANNED' || s.status === 'ACTIVE'),
+    [sprints]
+  );
+
+  const plannedSprintIds = useMemo(
+    () => new Set(plannedSprints.map((s) => s.id)),
+    [plannedSprints]
+  );
+
+  const sprintById = useMemo(() => {
+    const map = new Map<string, Sprint>();
+    for (const s of sprints) map.set(s.id, s);
+    return map;
+  }, [sprints]);
+
+  // Items in BACKLOG or in a PLANNED sprint
+  const backlogItems = useMemo(() => {
+    const q = searchQuery.trim().toLowerCase();
+    return items
+      .filter((item) => {
+        const inPlanned = Boolean(item.sprintId && plannedSprintIds.has(item.sprintId));
+        const inBacklog = item.status === 'BACKLOG' && !item.sprintId;
+        if (!inBacklog && !inPlanned && !(isScrum && item.status === 'BACKLOG')) {
+          return false;
+        }
+        if (scopeFilter === 'BACKLOG_ONLY' && item.sprintId) return false;
+        if (scopeFilter !== 'ALL' && scopeFilter !== 'BACKLOG_ONLY' && item.sprintId !== scopeFilter) {
+          return false;
+        }
+        if (q) {
+          const matchesTitle = item.title.toLowerCase().includes(q);
+          const matchesKey = item.itemKey.toLowerCase().includes(q);
+          if (!matchesTitle && !matchesKey) return false;
+        }
+        return true;
+      })
+      .sort((a, b) => {
+        const pa = a.position ?? Number.MAX_SAFE_INTEGER;
+        const pb = b.position ?? Number.MAX_SAFE_INTEGER;
+        if (pa !== pb) return pa - pb;
+        return new Date(a.createdAt).getTime() - new Date(b.createdAt).getTime();
+      });
+  }, [items, plannedSprintIds, isScrum, scopeFilter, searchQuery]);
+
+  const totalPoints = useMemo(
+    () => backlogItems.reduce((sum, it) => sum + (it.storyPoints ?? 0), 0),
+    [backlogItems]
+  );
+
+  const unestimatedCount = useMemo(
+    () => backlogItems.filter((it) => it.storyPoints === null || it.storyPoints === undefined).length,
+    [backlogItems]
+  );
+
+  const handleQuickCreate = async (e: FormEvent) => {
+    e.preventDefault();
+    if (!selectedProject || !newTitle.trim()) return;
+    setCreating(true);
+    try {
+      const targetSprint = isScrum && newSprintId ? newSprintId : undefined;
+      const created = await itemApi.createItem(selectedProject.id, {
+        title: newTitle.trim(),
+        type: newType,
+        status: targetSprint ? 'TODO' : 'BACKLOG',
+        sprintId: targetSprint,
+        position: backlogItems.length,
+      });
+      setItems((prev) => [...prev, created]);
+      setNewTitle('');
+      setShowQuickCreate(false);
+      showSuccess(`Tarea ${created.itemKey} añadida al backlog.`);
+    } catch (err) {
+      showError(err, 'No se pudo crear la tarea.');
+    } finally {
+      setCreating(false);
+    }
+  };
+
+  // RBAC: send ONLY storyPoints and version so DEV can estimate without FORBIDDEN_ROLE
+  const handleChangePoints = async (item: BacklogItem, rawValue: string) => {
+    if (!rawValue) return;
+    const points = Number(rawValue);
+    try {
+      const updated = await itemApi.updateItem(item.id, {
+        storyPoints: points,
+        version: item.version,
+      });
+      setItems((prev) => prev.map((it) => (it.id === updated.id ? updated : it)));
+    } catch (err) {
+      showError(err, 'No se pudo actualizar la estimación.');
+    }
+  };
+
+  const handleAssignSprint = async (item: BacklogItem, nextSprintId: string) => {
+    if (!nextSprintId) {
+      showError(new Error('Para devolver al backlog sin sprint, usa el cierre de sprint o edítalo desde Sprints.'));
+      return;
+    }
+    try {
+      const updated = await itemApi.updateItem(item.id, {
+        sprintId: nextSprintId,
+        version: item.version,
+      });
+      setItems((prev) => prev.map((it) => (it.id === updated.id ? updated : it)));
+      const sprintName = sprintById.get(nextSprintId)?.name ?? 'sprint';
+      showSuccess(`${updated.itemKey} asignada a ${sprintName}.`);
+    } catch (err) {
+      showError(err, 'No se pudo asignar el sprint.');
+    }
+  };
+
+  const handleMove = async (index: number, direction: -1 | 1) => {
+    const targetIndex = index + direction;
+    if (targetIndex < 0 || targetIndex >= backlogItems.length) return;
+    const current = backlogItems[index];
+    const neighbor = backlogItems[targetIndex];
+    const posCurrent = current.position ?? index;
+    const posNeighbor = neighbor.position ?? targetIndex;
+    const nextPosCurrent = posCurrent === posNeighbor ? targetIndex : posNeighbor;
+    const nextPosNeighbor = posCurrent === posNeighbor ? index : posCurrent;
+
+    try {
+      const [u1, u2] = await Promise.all([
+        itemApi.updateItem(current.id, { position: nextPosCurrent, version: current.version }),
+        itemApi.updateItem(neighbor.id, { position: nextPosNeighbor, version: neighbor.version }),
+      ]);
+      setItems((prev) =>
+        prev.map((it) => (it.id === u1.id ? u1 : it.id === u2.id ? u2 : it))
+      );
+    } catch (err) {
+      showError(err, 'No se pudo reordenar la prioridad.');
+    }
+  };
+
+  const handleTransition = useCallback(
+    async (item: BacklogItem, targetStatus: ItemStatus): Promise<BacklogItem | null> => {
+      try {
+        const updated = await itemApi.transitionItem(item.id, {
+          targetStatus,
+          version: item.version,
+        });
+        setItems((prev) => prev.map((it) => (it.id === updated.id ? updated : it)));
+        return updated;
+      } catch (err) {
+        showError(err, 'No se pudo cambiar el estado de la tarea.');
+        return null;
+      }
+    },
+    [showError]
+  );
+
+  const handleItemDeleted = useCallback(
+    (deleted: BacklogItem) => {
+      setItems((prev) => prev.filter((it) => it.id !== deleted.id));
+      showUndo(
+        `Tarea ${deleted.itemKey} eliminada`,
+        async () => {
+          try {
+            const restored = await itemApi.restoreItem(deleted.id);
+            setItems((prev) => [...prev, restored]);
+          } catch (err) {
+            showError(err, 'No se pudo restaurar la tarea.');
+          }
+        },
+        5000
+      );
+    },
+    [showError, showUndo]
+  );
+
+  if (loadingProject) {
+    return (
+      <div className="flex flex-1 items-center justify-center p-10 text-sm text-text-secondary">
+        <Loader2 className="mr-2 h-4 w-4 animate-spin text-accent" />
+        Cargando proyecto…
+      </div>
+    );
+  }
+
+  if (!selectedProject) {
+    return (
+      <div className="flex flex-1 items-center justify-center p-6">
+        <div className="w-full max-w-md rounded-lg border border-border-subtle bg-surface p-6 text-center">
+          <h1 className="text-base font-semibold">Selecciona o crea un proyecto</h1>
+          <p className="mt-2 text-sm text-text-secondary">
+            Necesitas un proyecto activo para gestionar el backlog.
+          </p>
+          <div className="mt-5 flex justify-center gap-2">
+            <Link
+              to="/"
+              className="rounded-md border border-border-subtle bg-surface px-3.5 py-2 text-sm font-medium text-text-primary hover:bg-app"
+            >
+              Volver al inicio
+            </Link>
+            <button
+              type="button"
+              onClick={() => openModal(selectedTeam ? 'project' : 'team')}
+              className="rounded-md bg-accent px-3.5 py-2 text-sm font-medium text-white hover:bg-accent-hover cursor-pointer"
+            >
+              {selectedTeam ? 'Crear proyecto' : 'Crear equipo'}
+            </button>
+          </div>
+        </div>
+      </div>
+    );
+  }
+
+  const members = selectedTeam?.members ?? [];
+
+  return (
+    <div className="mx-auto w-full max-w-6xl px-5 py-6 space-y-5">
+      {/* Cabecera */}
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <div>
+          <div className="flex items-center gap-2">
+            <ListTodo className="h-5 w-5 text-accent" />
+            <h1 className="text-lg font-semibold tracking-tight">Backlog</h1>
+            <span className="rounded border border-border-subtle bg-surface px-2 py-0.5 text-[11px] font-medium text-text-secondary">
+              {METHODOLOGY_LABELS[selectedProject.methodology]}
+            </span>
+          </div>
+          <p className="mt-1 text-xs text-text-secondary">
+            {backlogItems.length} tareas
+            {showPoints && (
+              <>
+                {' · '}
+                <strong className="text-text-primary tabular-nums">{totalPoints} pts</strong>
+                {unestimatedCount > 0 && (
+                  <span className="ml-1 text-amber-700 dark:text-amber-400">
+                    ({unestimatedCount} sin estimar)
+                  </span>
+                )}
+              </>
+            )}
+          </p>
+        </div>
+
+        {canEdit && (
+          <button
+            type="button"
+            onClick={() => setShowQuickCreate((prev) => !prev)}
+            className="inline-flex items-center gap-1.5 rounded-md bg-accent px-3.5 py-2 text-xs font-medium text-white transition-colors hover:bg-accent-hover cursor-pointer"
+          >
+            <Plus className="h-4 w-4" />
+            Nueva tarea
+          </button>
+        )}
+      </div>
+
+      {/* Formulario rápido de creación */}
+      {showQuickCreate && canEdit && (
+        <form
+          onSubmit={handleQuickCreate}
+          className="flex flex-wrap items-center gap-2.5 rounded-lg border border-accent/40 bg-surface p-3"
+        >
+          <input
+            type="text"
+            required
+            autoFocus
+            value={newTitle}
+            onChange={(e) => setNewTitle(e.target.value)}
+            placeholder="Título de la tarea…"
+            className="min-w-[220px] flex-1 rounded-md border border-border-subtle bg-app px-3 py-2 text-sm text-text-primary outline-none focus:border-accent"
+          />
+          <select
+            value={newType}
+            onChange={(e) => setNewType(e.target.value as ItemType)}
+            aria-label="Tipo de tarea"
+            className="rounded-md border border-border-subtle bg-app px-2.5 py-2 text-xs text-text-primary outline-none focus:border-accent"
+          >
+            <option value="TASK">Tarea</option>
+            <option value="STORY">Historia</option>
+            <option value="BUG">Bug</option>
+          </select>
+          {isScrum && assignableSprints.length > 0 && (
+            <select
+              value={newSprintId}
+              onChange={(e) => setNewSprintId(e.target.value)}
+              aria-label="Sprint destino"
+              className="rounded-md border border-border-subtle bg-app px-2.5 py-2 text-xs text-text-primary outline-none focus:border-accent"
+            >
+              <option value="">Backlog (sin sprint)</option>
+              {assignableSprints.map((s) => (
+                <option key={s.id} value={s.id}>
+                  {s.name} ({SPRINT_STATUS_LABELS[s.status]})
+                </option>
+              ))}
+            </select>
+          )}
+          <div className="flex items-center gap-2">
+            <button
+              type="button"
+              onClick={() => {
+                setShowQuickCreate(false);
+                setNewTitle('');
+              }}
+              className="rounded-md border border-border-subtle bg-surface px-3 py-2 text-xs font-medium text-text-secondary hover:text-text-primary cursor-pointer"
+            >
+              Cancelar
+            </button>
+            <button
+              type="submit"
+              disabled={creating || !newTitle.trim()}
+              className="inline-flex items-center gap-1.5 rounded-md bg-accent px-3.5 py-2 text-xs font-medium text-white hover:bg-accent-hover disabled:opacity-60 cursor-pointer"
+            >
+              {creating && <Loader2 className="h-3.5 w-3.5 animate-spin" />}
+              Crear
+            </button>
+          </div>
+        </form>
+      )}
+
+      {/* Filtros de alcance */}
+      {isScrum && (
+        <div className="flex flex-wrap items-center gap-2">
+          <button
+            type="button"
+            onClick={() => setScopeFilter('ALL')}
+            className={`rounded-md border px-2.5 py-1.5 text-xs font-medium transition-colors cursor-pointer ${
+              scopeFilter === 'ALL'
+                ? 'border-accent bg-accent/10 text-accent'
+                : 'border-border-subtle bg-surface text-text-secondary hover:text-text-primary'
+            }`}
+          >
+            Todo (Backlog + Planificados)
+          </button>
+          <button
+            type="button"
+            onClick={() => setScopeFilter('BACKLOG_ONLY')}
+            className={`rounded-md border px-2.5 py-1.5 text-xs font-medium transition-colors cursor-pointer ${
+              scopeFilter === 'BACKLOG_ONLY'
+                ? 'border-accent bg-accent/10 text-accent'
+                : 'border-border-subtle bg-surface text-text-secondary hover:text-text-primary'
+            }`}
+          >
+            Solo Backlog
+          </button>
+          {plannedSprints.map((s) => (
+            <button
+              key={s.id}
+              type="button"
+              onClick={() => setScopeFilter(s.id)}
+              className={`rounded-md border px-2.5 py-1.5 text-xs font-medium transition-colors cursor-pointer ${
+                scopeFilter === s.id
+                  ? 'border-accent bg-accent/10 text-accent'
+                  : 'border-border-subtle bg-surface text-text-secondary hover:text-text-primary'
+              }`}
+            >
+              {s.name}
+            </button>
+          ))}
+        </div>
+      )}
+
+      {/* Tabla priorizada */}
+      <div className="overflow-x-auto rounded-lg border border-border-subtle bg-surface">
+        {loading ? (
+          <div className="flex items-center justify-center p-10 text-sm text-text-secondary">
+            <Loader2 className="mr-2 h-4 w-4 animate-spin text-accent" />
+            Cargando backlog…
+          </div>
+        ) : backlogItems.length === 0 ? (
+          <div className="p-10 text-center">
+            <p className="text-sm font-medium text-text-primary">No hay tareas en esta vista</p>
+            <p className="mt-1 text-xs text-text-secondary">
+              {canEdit
+                ? 'Usa el botón «Nueva tarea» para añadir items y estimarlos antes de planificar el sprint.'
+                : 'No se encontraron tareas con los filtros actuales.'}
+            </p>
+          </div>
+        ) : (
+          <table className="w-full min-w-[760px] border-collapse text-left text-xs">
+            <thead>
+              <tr className="border-b border-border-subtle bg-app/70 text-[11px] font-semibold uppercase tracking-wide text-text-secondary">
+                {canEdit && <th className="w-16 px-3 py-2.5">Orden</th>}
+                <th className="w-24 px-3 py-2.5">Clave</th>
+                <th className="px-3 py-2.5">Título</th>
+                <th className="w-24 px-3 py-2.5">Tipo</th>
+                <th className="w-24 px-3 py-2.5">Prioridad</th>
+                <th className="w-28 px-3 py-2.5">Estado</th>
+                {showPoints && <th className="w-28 px-3 py-2.5">Puntos</th>}
+                {isScrum && <th className="w-44 px-3 py-2.5">Sprint</th>}
+                <th className="w-32 px-3 py-2.5">Responsable</th>
+              </tr>
+            </thead>
+            <tbody className="divide-y divide-border-subtle">
+              {backlogItems.map((item, idx) => (
+                <tr key={item.id} className="transition-colors hover:bg-app/50">
+                  {canEdit && (
+                    <td className="px-3 py-2">
+                      <div className="flex items-center gap-0.5">
+                        <button
+                          type="button"
+                          disabled={idx === 0}
+                          onClick={() => void handleMove(idx, -1)}
+                          title="Subir prioridad"
+                          aria-label="Subir prioridad"
+                          className="rounded p-1 text-text-secondary hover:bg-app hover:text-text-primary disabled:opacity-30 cursor-pointer"
+                        >
+                          <ArrowUp className="h-3.5 w-3.5" />
+                        </button>
+                        <button
+                          type="button"
+                          disabled={idx === backlogItems.length - 1}
+                          onClick={() => void handleMove(idx, 1)}
+                          title="Bajar prioridad"
+                          aria-label="Bajar prioridad"
+                          className="rounded p-1 text-text-secondary hover:bg-app hover:text-text-primary disabled:opacity-30 cursor-pointer"
+                        >
+                          <ArrowDown className="h-3.5 w-3.5" />
+                        </button>
+                      </div>
+                    </td>
+                  )}
+                  <td className="px-3 py-2 font-mono text-[11px] text-text-secondary">
+                    {item.itemKey}
+                  </td>
+                  <td className="px-3 py-2">
+                    <button
+                      type="button"
+                      onClick={() => setActiveItemId(item.id)}
+                      className="flex items-center gap-2 text-left font-medium text-text-primary hover:text-accent cursor-pointer"
+                    >
+                      <span className="line-clamp-1">{item.title}</span>
+                      {item.isBlocked && (
+                        <AlertOctagon
+                          className="h-3.5 w-3.5 shrink-0 text-red-600 dark:text-red-400"
+                          aria-label="Bloqueada"
+                        />
+                      )}
+                    </button>
+                  </td>
+                  <td className="px-3 py-2">
+                    <span
+                      className={`inline-block rounded border px-1.5 py-0.5 text-[10px] font-medium ${TYPE_BADGE_CLASSES[item.type]}`}
+                    >
+                      {TYPE_LABELS[item.type]}
+                    </span>
+                  </td>
+                  <td className="px-3 py-2 text-text-secondary">
+                    {PRIORITY_LABELS[item.priority]}
+                  </td>
+                  <td className="px-3 py-2">
+                    <span className="rounded border border-border-subtle bg-app px-1.5 py-0.5 text-[10px] font-medium text-text-primary">
+                      {STATUS_LABELS[item.status]}
+                    </span>
+                  </td>
+                  {showPoints && (
+                    <td className="px-3 py-2">
+                      <select
+                        value={item.storyPoints ?? ''}
+                        onChange={(e) => void handleChangePoints(item, e.target.value)}
+                        aria-label={`Puntos para ${item.itemKey}`}
+                        className="rounded border border-border-subtle bg-app px-2 py-1 text-xs tabular-nums text-text-primary outline-none focus:border-accent cursor-pointer"
+                      >
+                        <option value="">—</option>
+                        {FIBONACCI_POINTS.map((pt) => (
+                          <option key={pt} value={pt}>
+                            {pt}
+                          </option>
+                        ))}
+                      </select>
+                    </td>
+                  )}
+                  {isScrum && (
+                    <td className="px-3 py-2">
+                      {canEdit ? (
+                        <select
+                          value={item.sprintId ?? ''}
+                          onChange={(e) => void handleAssignSprint(item, e.target.value)}
+                          aria-label={`Sprint para ${item.itemKey}`}
+                          className="w-full rounded border border-border-subtle bg-app px-2 py-1 text-xs text-text-primary outline-none focus:border-accent cursor-pointer"
+                        >
+                          <option value="">Sin sprint</option>
+                          {assignableSprints.map((s) => (
+                            <option key={s.id} value={s.id}>
+                              {s.name}
+                            </option>
+                          ))}
+                        </select>
+                      ) : (
+                        <span className="text-text-secondary">
+                          {item.sprintId ? sprintById.get(item.sprintId)?.name ?? 'Sprint' : 'Sin sprint'}
+                        </span>
+                      )}
+                    </td>
+                  )}
+                  <td className="px-3 py-2">
+                    {item.assigneeName ? (
+                      <div className="flex items-center gap-1.5">
+                        <span className="inline-flex h-5 w-5 shrink-0 items-center justify-center rounded-full bg-accent/15 text-[10px] font-semibold text-accent">
+                          {getInitials(item.assigneeName)}
+                        </span>
+                        <span className="truncate text-text-secondary">{item.assigneeName}</span>
+                      </div>
+                    ) : (
+                      <span className="text-text-secondary/60">Sin asignar</span>
+                    )}
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        )}
+      </div>
+
+      <TaskDetailDrawer
+        itemId={activeItemId}
+        project={selectedProject}
+        members={members}
+        onClose={() => setActiveItemId(null)}
+        onItemChanged={(updated) => {
+          setItems((prev) => prev.map((it) => (it.id === updated.id ? updated : it)));
+        }}
+        onItemDeleted={handleItemDeleted}
+        onTransition={handleTransition}
+      />
+    </div>
+  );
+}

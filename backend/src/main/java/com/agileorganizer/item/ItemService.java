@@ -1,0 +1,803 @@
+package com.agileorganizer.item;
+
+import com.agileorganizer.audit.AuditLogService;
+import com.agileorganizer.exception.BusinessException;
+import com.agileorganizer.github.CommitLinkStatus;
+import com.agileorganizer.github.GitHubCommitLink;
+import com.agileorganizer.github.GitHubCommitLinkRepository;
+import com.agileorganizer.github.dto.GitHubCommitLinkResponse;
+import com.agileorganizer.item.dto.*;
+import com.agileorganizer.notification.NotificationService;
+import com.agileorganizer.notification.NotificationType;
+import com.agileorganizer.project.ApprovalMode;
+import com.agileorganizer.project.Methodology;
+import com.agileorganizer.project.Project;
+import com.agileorganizer.project.ProjectRepository;
+import com.agileorganizer.security.TeamAccessGuard;
+import com.agileorganizer.sprint.Sprint;
+import com.agileorganizer.sprint.SprintRepository;
+import com.agileorganizer.sprint.SprintStatus;
+import com.agileorganizer.team.TeamMember;
+import com.agileorganizer.team.TeamMemberRepository;
+import com.agileorganizer.team.TeamRole;
+import com.agileorganizer.user.User;
+import jakarta.persistence.criteria.Predicate;
+import org.springframework.data.domain.Sort;
+import org.springframework.data.jpa.domain.Specification;
+import org.springframework.http.HttpStatus;
+import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
+
+import java.time.Instant;
+import java.util.*;
+
+@Service
+public class ItemService {
+
+    private static final Set<Integer> VALID_STORY_POINTS = Set.of(1, 2, 3, 5, 8, 13);
+
+    private final BacklogItemRepository backlogItemRepository;
+    private final ChecklistItemRepository checklistItemRepository;
+    private final TaskCommentRepository taskCommentRepository;
+    private final GitHubCommitLinkRepository commitLinkRepository;
+    private final ProjectRepository projectRepository;
+    private final SprintRepository sprintRepository;
+    private final TeamMemberRepository teamMemberRepository;
+    private final TeamAccessGuard teamAccessGuard;
+    private final AuditLogService auditLogService;
+    private final NotificationService notificationService;
+
+    public ItemService(BacklogItemRepository backlogItemRepository,
+                       ChecklistItemRepository checklistItemRepository,
+                       TaskCommentRepository taskCommentRepository,
+                       GitHubCommitLinkRepository commitLinkRepository,
+                       ProjectRepository projectRepository,
+                       SprintRepository sprintRepository,
+                       TeamMemberRepository teamMemberRepository,
+                       TeamAccessGuard teamAccessGuard,
+                       AuditLogService auditLogService,
+                       NotificationService notificationService) {
+        this.backlogItemRepository = backlogItemRepository;
+        this.checklistItemRepository = checklistItemRepository;
+        this.taskCommentRepository = taskCommentRepository;
+        this.commitLinkRepository = commitLinkRepository;
+        this.projectRepository = projectRepository;
+        this.sprintRepository = sprintRepository;
+        this.teamMemberRepository = teamMemberRepository;
+        this.teamAccessGuard = teamAccessGuard;
+        this.auditLogService = auditLogService;
+        this.notificationService = notificationService;
+    }
+
+    @Transactional(readOnly = true)
+    public List<BacklogItemResponse> listItems(UUID projectId,
+                                               UUID userId,
+                                               ItemStatus status,
+                                               UUID assigneeId,
+                                               Boolean blocked,
+                                               String q,
+                                               UUID sprintId) {
+        teamAccessGuard.requireProjectMembership(projectId, userId);
+
+        Specification<BacklogItem> spec = (root, query, cb) -> {
+            List<Predicate> predicates = new ArrayList<>();
+            predicates.add(cb.equal(root.get("project").get("id"), projectId));
+            predicates.add(cb.isNull(root.get("deletedAt")));
+
+            if (status != null) {
+                predicates.add(cb.equal(root.get("status"), status));
+            }
+            if (assigneeId != null) {
+                predicates.add(cb.equal(root.get("assignee").get("id"), assigneeId));
+            }
+            if (blocked != null) {
+                predicates.add(cb.equal(root.get("isBlocked"), blocked));
+            }
+            if (sprintId != null) {
+                predicates.add(cb.equal(root.get("sprintId"), sprintId));
+            }
+            if (q != null && !q.isBlank()) {
+                String pattern = "%" + q.trim().toLowerCase(Locale.ROOT) + "%";
+                predicates.add(cb.or(
+                        cb.like(cb.lower(root.get("title")), pattern),
+                        cb.like(cb.lower(root.get("itemKey")), pattern)
+                ));
+            }
+            return cb.and(predicates.toArray(new Predicate[0]));
+        };
+
+        List<BacklogItem> items = backlogItemRepository.findAll(
+                spec, Sort.by(Sort.Order.asc("position"), Sort.Order.asc("createdAt")));
+
+        if (items.isEmpty()) {
+            return List.of();
+        }
+
+        List<UUID> itemIds = items.stream().map(BacklogItem::getId).toList();
+        Map<UUID, List<GitHubCommitLink>> linksByItem = new HashMap<>();
+        for (GitHubCommitLink link : commitLinkRepository.findByItemIdInOrderByCreatedAtDesc(itemIds)) {
+            linksByItem.computeIfAbsent(link.getItem().getId(), ignored -> new ArrayList<>()).add(link);
+        }
+
+        return items.stream()
+                .map(item -> {
+                    List<GitHubCommitLink> links = linksByItem.getOrDefault(item.getId(), List.of());
+                    String latestCommitUrl = resolveLatestCommitUrl(links);
+                    boolean hasSuggested = hasSuggestedCommit(links);
+                    List<GitHubCommitLinkResponse> linkDtos = links.stream()
+                            .map(GitHubCommitLinkResponse::from)
+                            .toList();
+                    return BacklogItemResponse.from(
+                            item,
+                            checklistItemRepository.countByItemId(item.getId()),
+                            checklistItemRepository.countByItemIdAndIsCompletedTrue(item.getId()),
+                            List.of(),
+                            List.of(),
+                            latestCommitUrl,
+                            hasSuggested,
+                            linkDtos
+                    );
+                })
+                .toList();
+    }
+
+    @Transactional(readOnly = true)
+    public BacklogItemResponse getItem(UUID itemId, UUID userId) {
+        BacklogItem item = findActiveItemOrThrow(itemId);
+        teamAccessGuard.requireProjectMembership(item.getProject().getId(), userId);
+        return toDetailedResponse(item);
+    }
+
+    @Transactional
+    public BacklogItemResponse createItem(UUID projectId, UUID userId, CreateItemRequest request) {
+        TeamAccessGuard.ProjectContext ctx = teamAccessGuard.requireProjectRole(
+                projectId, userId, TeamRole.OWNER, TeamRole.PO, TeamRole.SM);
+        Project project = ctx.project();
+        User actor = ctx.membership().getUser();
+
+        validateStoryPoints(request.storyPoints());
+
+        Sprint targetSprint = null;
+        if (request.sprintId() != null) {
+            targetSprint = resolveProjectSprint(project.getId(), request.sprintId());
+            if (targetSprint.getStatus() == SprintStatus.CLOSED) {
+                throw sprintClosedImmutable();
+            }
+        }
+
+        int nextSeq = project.getItemSequence() + 1;
+        project.setItemSequence(nextSeq);
+        projectRepository.save(project);
+
+        BacklogItem item = new BacklogItem();
+        item.setProject(project);
+        item.setSprintId(request.sprintId());
+        if (targetSprint != null && targetSprint.getStatus() == SprintStatus.ACTIVE) {
+            item.setAddedAfterSprintStart(true);
+        }
+        item.setItemKey(project.getProjectKey() + "-" + nextSeq);
+        item.setTitle(request.title().trim());
+        item.setDescription(request.description());
+        item.setType(request.type() != null ? request.type() : ItemType.TASK);
+        item.setStatus(request.status() != null ? request.status() : ItemStatus.BACKLOG);
+        item.setPriority(request.priority() != null ? request.priority() : Priority.MEDIUM);
+        item.setStoryPoints(request.storyPoints());
+        item.setKeywords(request.keywords() != null ? request.keywords() : List.of());
+        item.setPosition(request.position() != null ? request.position() : 0);
+        item.setScheduledStart(request.scheduledStart());
+        item.setScheduledEnd(request.scheduledEnd());
+
+        if (request.assigneeId() != null) {
+            item.setAssignee(resolveTeamUser(project.getTeam().getId(), request.assigneeId()));
+        }
+
+        if (item.getStatus() == ItemStatus.IN_PROGRESS) {
+            item.setStartedAt(Instant.now());
+        } else if (item.getStatus() == ItemStatus.DONE) {
+            Instant now = Instant.now();
+            item.setStartedAt(now);
+            item.setCompletedAt(now);
+        }
+
+        item = backlogItemRepository.saveAndFlush(item);
+
+        auditLogService.log(project, item, item.getSprintId(), actor, "status", null, item.getStatus().name());
+        if (targetSprint != null) {
+            auditLogService.log(project, item, targetSprint.getId(), actor, "sprintId", null, targetSprint.getId().toString());
+        }
+        if (item.getAssignee() != null && !item.getAssignee().getId().equals(actor.getId())) {
+            notificationService.notify(
+                    item.getAssignee(),
+                    project,
+                    NotificationType.ASSIGNED,
+                    "Te han asignado la tarea " + item.getItemKey() + ": " + item.getTitle(),
+                    "/projects/" + project.getId() + "/board?item=" + item.getId()
+            );
+        }
+        return toDetailedResponse(item);
+    }
+
+    @Transactional
+    public BacklogItemResponse updateItem(UUID itemId, UUID userId, UpdateItemRequest request) {
+        BacklogItem item = findActiveItemOrThrow(itemId);
+        TeamAccessGuard.ProjectContext ctx = teamAccessGuard.requireProjectMembership(item.getProject().getId(), userId);
+        TeamRole role = ctx.membership().getRole();
+        User actor = ctx.membership().getUser();
+
+        verifyVersionIfProvided(item, request.version());
+
+        Sprint currentSprint = item.getSprintId() != null
+                ? sprintRepository.findById(item.getSprintId()).orElse(null)
+                : null;
+        if (currentSprint != null && currentSprint.getStatus() == SprintStatus.CLOSED) {
+            throw sprintClosedImmutable();
+        }
+
+        boolean touchesRestrictedFields = request.title() != null
+                || request.description() != null
+                || request.type() != null
+                || request.priority() != null
+                || request.keywords() != null
+                || request.assigneeId() != null
+                || Boolean.TRUE.equals(request.unassign())
+                || request.scheduledStart() != null
+                || request.scheduledEnd() != null
+                || request.sprintId() != null
+                || request.position() != null;
+
+        if (role == TeamRole.DEV && touchesRestrictedFields) {
+            throw new BusinessException(
+                    HttpStatus.FORBIDDEN,
+                    "FORBIDDEN_ROLE",
+                    "Un DEV solo puede editar la estimación (storyPoints) y el bloqueo (isBlocked/blockReason).",
+                    "Solicita a un OWNER, PO o SM que actualice los demás campos de la tarea."
+            );
+        }
+
+        if (request.storyPoints() != null) {
+            if (role == TeamRole.DEV && currentSprint != null && currentSprint.getStatus() == SprintStatus.ACTIVE) {
+                throw new BusinessException(
+                        HttpStatus.FORBIDDEN,
+                        "FORBIDDEN_ROLE",
+                        "Un DEV no puede cambiar la estimación de una tarea dentro de un sprint ACTIVE.",
+                        "Solo se permite editar storyPoints en el backlog o en un sprint PLANNED."
+                );
+            }
+            validateStoryPoints(request.storyPoints());
+            Integer oldPoints = item.getStoryPoints();
+            if (!Objects.equals(oldPoints, request.storyPoints())) {
+                item.setStoryPoints(request.storyPoints());
+                auditLogService.log(
+                        item.getProject(), item, item.getSprintId(), actor,
+                        "storyPoints",
+                        oldPoints != null ? oldPoints.toString() : null,
+                        request.storyPoints().toString()
+                );
+            }
+        }
+
+        if (request.isBlocked() != null) {
+            item.setIsBlocked(request.isBlocked());
+        }
+        if (request.blockReason() != null) {
+            String trimmed = request.blockReason().trim();
+            item.setBlockReason(trimmed.isEmpty() ? null : trimmed);
+        }
+
+        if (role != TeamRole.DEV) {
+            if (request.title() != null) {
+                String trimmed = request.title().trim();
+                if (trimmed.isEmpty()) {
+                    throw new BusinessException(
+                            HttpStatus.BAD_REQUEST,
+                            "VALIDATION_ERROR",
+                            "El título no puede estar vacío.",
+                            "Introduce un título válido."
+                    );
+                }
+                item.setTitle(trimmed);
+            }
+            if (request.description() != null) {
+                item.setDescription(request.description());
+            }
+            if (request.type() != null) {
+                item.setType(request.type());
+            }
+            if (request.priority() != null) {
+                item.setPriority(request.priority());
+            }
+            if (request.keywords() != null) {
+                item.setKeywords(request.keywords());
+            }
+            if (request.position() != null) {
+                item.setPosition(request.position());
+            }
+            if (request.scheduledStart() != null) {
+                item.setScheduledStart(request.scheduledStart());
+            }
+            if (request.scheduledEnd() != null) {
+                item.setScheduledEnd(request.scheduledEnd());
+            }
+            if (request.sprintId() != null && !Objects.equals(item.getSprintId(), request.sprintId())) {
+                Sprint nextSprint = resolveProjectSprint(item.getProject().getId(), request.sprintId());
+                if (nextSprint.getStatus() == SprintStatus.CLOSED) {
+                    throw sprintClosedImmutable();
+                }
+                UUID oldSprint = item.getSprintId();
+                item.setSprintId(request.sprintId());
+                if (nextSprint.getStatus() == SprintStatus.ACTIVE) {
+                    item.setAddedAfterSprintStart(true);
+                }
+                auditLogService.log(
+                        item.getProject(), item, request.sprintId(), actor,
+                        "sprintId",
+                        oldSprint != null ? oldSprint.toString() : null,
+                        request.sprintId().toString()
+                );
+            }
+            if (Boolean.TRUE.equals(request.unassign())) {
+                if (item.getAssignee() != null) {
+                    UUID oldAssignee = item.getAssignee().getId();
+                    item.setAssignee(null);
+                    auditLogService.log(
+                            item.getProject(), item, item.getSprintId(), actor,
+                            "assigneeId", oldAssignee.toString(), null
+                    );
+                }
+            } else if (request.assigneeId() != null) {
+                UUID oldAssignee = item.getAssignee() != null ? item.getAssignee().getId() : null;
+                if (!Objects.equals(oldAssignee, request.assigneeId())) {
+                    User assignee = resolveTeamUser(item.getProject().getTeam().getId(), request.assigneeId());
+                    item.setAssignee(assignee);
+                    auditLogService.log(
+                            item.getProject(), item, item.getSprintId(), actor,
+                            "assigneeId",
+                            oldAssignee != null ? oldAssignee.toString() : null,
+                            assignee.getId().toString()
+                    );
+                    if (!assignee.getId().equals(actor.getId())) {
+                        notificationService.notify(
+                                assignee,
+                                item.getProject(),
+                                NotificationType.ASSIGNED,
+                                "Te han asignado la tarea " + item.getItemKey() + ": " + item.getTitle(),
+                                "/projects/" + item.getProject().getId() + "/board?item=" + item.getId()
+                        );
+                    }
+                }
+            }
+        }
+
+        item = backlogItemRepository.saveAndFlush(item);
+        return toDetailedResponse(item);
+    }
+
+    @Transactional
+    public void softDeleteItem(UUID itemId, UUID userId) {
+        BacklogItem item = findActiveItemOrThrow(itemId);
+        teamAccessGuard.requireProjectRole(item.getProject().getId(), userId, TeamRole.OWNER, TeamRole.PO, TeamRole.SM);
+        item.setDeletedAt(Instant.now());
+        backlogItemRepository.saveAndFlush(item);
+    }
+
+    @Transactional
+    public BacklogItemResponse restoreItem(UUID itemId, UUID userId) {
+        BacklogItem item = backlogItemRepository.findById(itemId)
+                .orElseThrow(() -> new BusinessException(
+                        HttpStatus.NOT_FOUND,
+                        "RESOURCE_NOT_FOUND",
+                        "Tarea no encontrada.",
+                        "Verifica el identificador de la tarea."
+                ));
+        teamAccessGuard.requireProjectRole(item.getProject().getId(), userId, TeamRole.OWNER, TeamRole.PO, TeamRole.SM);
+        item.setDeletedAt(null);
+        item = backlogItemRepository.saveAndFlush(item);
+        return toDetailedResponse(item);
+    }
+
+    @Transactional
+    public BacklogItemResponse transitionItem(UUID itemId, UUID userId, TransitionItemRequest request) {
+        BacklogItem item = findActiveItemOrThrow(itemId);
+        TeamAccessGuard.ProjectContext ctx = teamAccessGuard.requireProjectMembership(item.getProject().getId(), userId);
+        Project project = ctx.project();
+        TeamRole role = ctx.membership().getRole();
+        User actor = ctx.membership().getUser();
+
+        verifyVersionIfProvided(item, request.version());
+
+        if (item.getSprintId() != null) {
+            sprintRepository.findById(item.getSprintId()).ifPresent(sprint -> {
+                if (sprint.getStatus() == SprintStatus.CLOSED) {
+                    throw sprintClosedImmutable();
+                }
+            });
+        }
+
+        ItemStatus from = item.getStatus();
+        ItemStatus target = request.targetStatus();
+
+        if (from == target) {
+            return toDetailedResponse(item);
+        }
+
+        // 1. Validate state transition legality BEFORE role/WIP checks (CA-03)
+        if (!isAllowedTransition(project, from, target)) {
+            throw new BusinessException(
+                    HttpStatus.BAD_REQUEST,
+                    "INVALID_TRANSITION",
+                    "Transición no permitida de " + from + " a " + target + " en metodología " + project.getMethodology() + ".",
+                    project.getMethodology() == Methodology.SIMPLE
+                            ? "Usa el flujo TODO -> IN_PROGRESS -> DONE."
+                            : "Mueve la tarea paso a paso: TODO -> IN_PROGRESS -> IN_REVIEW -> DONE.",
+                    Map.of("from", from.name(), "to", target.name(), "methodology", project.getMethodology().name())
+            );
+        }
+
+        // 2. Validate RBAC & ApprovalMode
+        validateTransitionRole(project, item, actor.getId(), role, from, target);
+
+        // 3. Validate WIP limit for SCRUM / KANBAN (CA-02)
+        if (project.getMethodology() != Methodology.SIMPLE) {
+            validateWipLimit(project, item, target);
+        }
+
+        // 4. Apply transition & timestamps
+        Instant now = Instant.now();
+        item.setStatus(target);
+        if (target == ItemStatus.IN_PROGRESS) {
+            if (from == ItemStatus.DONE) {
+                item.setCompletedAt(null);
+            }
+            if (item.getStartedAt() == null) {
+                item.setStartedAt(now);
+            }
+        } else if (target == ItemStatus.DONE) {
+            if (item.getStartedAt() == null) {
+                item.setStartedAt(now);
+            }
+            item.setCompletedAt(now);
+        }
+
+        item = backlogItemRepository.saveAndFlush(item);
+        auditLogService.log(project, item, item.getSprintId(), actor, "status", from.name(), target.name());
+        emitTransitionNotifications(project, item, actor, from, target);
+        return toDetailedResponse(item);
+    }
+
+    @Transactional
+    public ChecklistItemResponse addChecklistItem(UUID itemId, UUID userId, CreateChecklistItemRequest request) {
+        BacklogItem item = findActiveItemOrThrow(itemId);
+        teamAccessGuard.requireProjectMembership(item.getProject().getId(), userId);
+
+        ChecklistItem check = new ChecklistItem();
+        check.setItem(item);
+        check.setText(request.text().trim());
+        check.setIsCompleted(false);
+        check.setPosition(request.position() != null
+                ? request.position()
+                : (int) checklistItemRepository.countByItemId(item.getId()));
+        return ChecklistItemResponse.from(checklistItemRepository.save(check));
+    }
+
+    @Transactional
+    public ChecklistItemResponse updateChecklistItem(UUID checkId, UUID userId, UpdateChecklistItemRequest request) {
+        ChecklistItem check = checklistItemRepository.findById(checkId)
+                .orElseThrow(() -> new BusinessException(
+                        HttpStatus.NOT_FOUND,
+                        "RESOURCE_NOT_FOUND",
+                        "Ítem de checklist no encontrado.",
+                        "Recarga la tarjeta e inténtalo de nuevo."
+                ));
+        teamAccessGuard.requireProjectMembership(check.getItem().getProject().getId(), userId);
+
+        if (request.text() != null) {
+            String trimmed = request.text().trim();
+            if (trimmed.isEmpty()) {
+                throw new BusinessException(
+                        HttpStatus.BAD_REQUEST,
+                        "VALIDATION_ERROR",
+                        "El texto del ítem no puede estar vacío.",
+                        "Introduce un texto válido."
+                );
+            }
+            check.setText(trimmed);
+        }
+        if (request.isCompleted() != null) {
+            check.setIsCompleted(request.isCompleted());
+        }
+        if (request.position() != null) {
+            check.setPosition(request.position());
+        }
+        return ChecklistItemResponse.from(checklistItemRepository.save(check));
+    }
+
+    @Transactional
+    public CommentResponse addComment(UUID itemId, UUID userId, CreateCommentRequest request) {
+        BacklogItem item = findActiveItemOrThrow(itemId);
+        TeamAccessGuard.ProjectContext ctx = teamAccessGuard.requireProjectMembership(item.getProject().getId(), userId);
+
+        TaskComment comment = new TaskComment();
+        comment.setItem(item);
+        comment.setAuthor(ctx.membership().getUser());
+        comment.setContent(request.content().trim());
+        return CommentResponse.from(taskCommentRepository.save(comment));
+    }
+
+    private boolean isAllowedTransition(Project project, ItemStatus from, ItemStatus target) {
+        if (project.getMethodology() == Methodology.SIMPLE) {
+            boolean useReview = Boolean.TRUE.equals(project.getSimpleUseInReview());
+            return switch (from) {
+                case BACKLOG -> target == ItemStatus.TODO;
+                case TODO -> target == ItemStatus.IN_PROGRESS;
+                case IN_PROGRESS -> target == ItemStatus.TODO
+                        || target == ItemStatus.DONE
+                        || (useReview && target == ItemStatus.IN_REVIEW);
+                case IN_REVIEW -> useReview && (target == ItemStatus.IN_PROGRESS || target == ItemStatus.DONE);
+                case DONE -> target == ItemStatus.IN_PROGRESS;
+            };
+        }
+
+        // Standard SCRUM / KANBAN flow
+        return switch (from) {
+            case BACKLOG -> target == ItemStatus.TODO;
+            case TODO -> target == ItemStatus.IN_PROGRESS;
+            case IN_PROGRESS -> target == ItemStatus.TODO || target == ItemStatus.IN_REVIEW;
+            case IN_REVIEW -> target == ItemStatus.IN_PROGRESS || target == ItemStatus.DONE;
+            case DONE -> target == ItemStatus.IN_PROGRESS;
+        };
+    }
+
+    private void validateTransitionRole(Project project,
+                                        BacklogItem item,
+                                        UUID actorId,
+                                        TeamRole role,
+                                        ItemStatus from,
+                                        ItemStatus target) {
+        // Reopening from DONE -> IN_PROGRESS
+        if (from == ItemStatus.DONE && target == ItemStatus.IN_PROGRESS) {
+            if (role == TeamRole.DEV) {
+                throw new BusinessException(
+                        HttpStatus.FORBIDDEN,
+                        "FORBIDDEN_ROLE",
+                        "Un DEV no puede reabrir una tarea desde DONE.",
+                        "Solicita a un OWNER, PO o SM que reabra la tarea."
+                );
+            }
+            return;
+        }
+
+        // Approving into DONE
+        if (target == ItemStatus.DONE) {
+            if (project.getApprovalMode() == ApprovalMode.PEER_REVIEW) {
+                if (item.getAssignee() != null && actorId.equals(item.getAssignee().getId())) {
+                    throw new BusinessException(
+                            HttpStatus.FORBIDDEN,
+                            "FORBIDDEN_ROLE",
+                            "En modo PEER_REVIEW no puedes aprobar tu propia tarea.",
+                            "Pide a otro miembro del equipo que revise y apruebe esta tarea."
+                    );
+                }
+                return;
+            }
+            // PO_SM mode
+            if (role == TeamRole.DEV) {
+                throw new BusinessException(
+                        HttpStatus.FORBIDDEN,
+                        "FORBIDDEN_ROLE",
+                        "Solo OWNER, PO o SM pueden aprobar tareas hacia DONE en modo PO_SM.",
+                        "Solicita revisión a un OWNER, PO o SM, o cambia el proyecto a PEER_REVIEW."
+                );
+            }
+            return;
+        }
+
+        // Moving BACKLOG -> TODO
+        if (from == ItemStatus.BACKLOG && target == ItemStatus.TODO) {
+            if (role == TeamRole.DEV) {
+                throw new BusinessException(
+                        HttpStatus.FORBIDDEN,
+                        "FORBIDDEN_ROLE",
+                        "Un DEV no puede priorizar tareas de BACKLOG a TODO.",
+                        "Solicita a un OWNER, PO o SM que mueva la tarea a TODO."
+                );
+            }
+            return;
+        }
+
+        // Moving TODO <-> IN_PROGRESS <-> IN_REVIEW
+        if (role == TeamRole.PO) {
+            throw new BusinessException(
+                    HttpStatus.FORBIDDEN,
+                    "FORBIDDEN_ROLE",
+                    "Un PO no puede mover tareas en ejecución (TODO/IN_PROGRESS/IN_REVIEW).",
+                    "Solo OWNER, SM o DEV pueden mover tareas entre columnas de ejecución."
+            );
+        }
+    }
+
+    private void validateWipLimit(Project project, BacklogItem item, ItemStatus target) {
+        int limit;
+        if (target == ItemStatus.IN_PROGRESS) {
+            limit = project.getWipInProgressLimit();
+        } else if (target == ItemStatus.IN_REVIEW) {
+            limit = project.getWipReviewLimit();
+        } else {
+            return;
+        }
+
+        long current = (project.getMethodology() == Methodology.SCRUM && item.getSprintId() != null)
+                ? backlogItemRepository.countByProjectIdAndSprintIdAndStatusAndDeletedAtIsNull(
+                project.getId(), item.getSprintId(), target)
+                : backlogItemRepository.countByProjectIdAndStatusAndDeletedAtIsNull(
+                project.getId(), target);
+
+        if (current >= limit) {
+            String columnLabel = target == ItemStatus.IN_PROGRESS ? "In Progress" : "In Review";
+            String hint = target == ItemStatus.IN_PROGRESS
+                    ? "Mueve una tarea a In Review o pide al SM ampliar el límite en Ajustes."
+                    : "Revisa y aprueba una tarea en In Review o pide al SM ampliar el límite en Ajustes.";
+            throw new BusinessException(
+                    HttpStatus.CONFLICT,
+                    "WIP_LIMIT_EXCEEDED",
+                    "Límite WIP alcanzado en " + columnLabel + " (" + current + "/" + limit + ").",
+                    hint,
+                    Map.of("column", target.name(), "current", current, "limit", limit)
+            );
+        }
+    }
+
+    private void validateStoryPoints(Integer storyPoints) {
+        if (storyPoints != null && !VALID_STORY_POINTS.contains(storyPoints)) {
+            throw new BusinessException(
+                    HttpStatus.BAD_REQUEST,
+                    "VALIDATION_ERROR",
+                    "storyPoints debe ser un valor de Fibonacci válido: 1, 2, 3, 5, 8 o 13.",
+                    "Selecciona una estimación en {1, 2, 3, 5, 8, 13}.",
+                    Map.of("storyPoints", storyPoints)
+            );
+        }
+    }
+
+    private void verifyVersionIfProvided(BacklogItem item, Integer version) {
+        if (version != null && !Objects.equals(item.getVersion(), version)) {
+            throw new BusinessException(
+                    HttpStatus.CONFLICT,
+                    "CONCURRENT_MODIFICATION",
+                    "El recurso ha sido modificado de forma concurrente.",
+                    "Otra actualización modificó esta tarea al mismo tiempo. Recarga la tarjeta e inténtalo de nuevo.",
+                    Map.of("expectedVersion", version, "currentVersion", item.getVersion())
+            );
+        }
+    }
+
+    private User resolveTeamUser(UUID teamId, UUID targetUserId) {
+        TeamMember member = teamMemberRepository.findByTeamIdAndUserId(teamId, targetUserId)
+                .orElseThrow(() -> new BusinessException(
+                        HttpStatus.BAD_REQUEST,
+                        "VALIDATION_ERROR",
+                        "El usuario asignado no pertenece a este equipo.",
+                        "Asigna la tarea a un miembro activo del equipo."
+                ));
+        return member.getUser();
+    }
+
+    private void emitTransitionNotifications(Project project, BacklogItem item, User actor, ItemStatus from, ItemStatus target) {
+        String url = "/projects/" + project.getId() + "/board?item=" + item.getId();
+        if (target == ItemStatus.IN_REVIEW) {
+            List<TeamMember> members = teamMemberRepository.findByTeamIdWithUser(project.getTeam().getId());
+            UUID assigneeId = item.getAssignee() != null ? item.getAssignee().getId() : null;
+            for (TeamMember member : members) {
+                UUID memberUserId = member.getUser().getId();
+                if (memberUserId.equals(actor.getId())) {
+                    continue;
+                }
+                boolean isReviewer;
+                if (project.getApprovalMode() == ApprovalMode.PEER_REVIEW) {
+                    isReviewer = !memberUserId.equals(assigneeId);
+                } else {
+                    isReviewer = member.getRole() == TeamRole.OWNER
+                            || member.getRole() == TeamRole.PO
+                            || member.getRole() == TeamRole.SM;
+                }
+                if (isReviewer) {
+                    notificationService.notify(
+                            member.getUser(),
+                            project,
+                            NotificationType.REVIEW_REQUESTED,
+                            "La tarea " + item.getItemKey() + " está lista para revisión: " + item.getTitle(),
+                            url
+                    );
+                }
+            }
+        } else if (from == ItemStatus.IN_REVIEW && target == ItemStatus.IN_PROGRESS) {
+            if (item.getAssignee() != null && !item.getAssignee().getId().equals(actor.getId())) {
+                notificationService.notify(
+                        item.getAssignee(),
+                        project,
+                        NotificationType.CHANGES_REQUESTED,
+                        "Se han solicitado cambios en " + item.getItemKey() + ": " + item.getTitle(),
+                        url
+                );
+            }
+        }
+    }
+
+    private Sprint resolveProjectSprint(UUID projectId, UUID sprintId) {
+        return sprintRepository.findById(sprintId)
+                .filter(s -> s.getProject().getId().equals(projectId))
+                .orElseThrow(() -> new BusinessException(
+                        HttpStatus.NOT_FOUND,
+                        "RESOURCE_NOT_FOUND",
+                        "Sprint no encontrado en este proyecto.",
+                        "Verifica el identificador del sprint."
+                ));
+    }
+
+    private BusinessException sprintClosedImmutable() {
+        return new BusinessException(
+                HttpStatus.CONFLICT,
+                "SPRINT_CLOSED_IMMUTABLE",
+                "Un sprint cerrado es inmutable y sus tareas no pueden modificarse.",
+                "Crea un nuevo sprint PLANNED o trabaja en el sprint activo."
+        );
+    }
+
+    private BacklogItem findActiveItemOrThrow(UUID itemId) {
+        return backlogItemRepository.findByIdAndDeletedAtIsNull(itemId)
+                .orElseThrow(() -> new BusinessException(
+                        HttpStatus.NOT_FOUND,
+                        "RESOURCE_NOT_FOUND",
+                        "Tarea no encontrada o eliminada.",
+                        "Recarga el tablero para actualizar la vista."
+                ));
+    }
+
+    private BacklogItemResponse toDetailedResponse(BacklogItem item) {
+        List<ChecklistItemResponse> checklist = checklistItemRepository.findByItemIdOrderByPositionAsc(item.getId())
+                .stream()
+                .map(ChecklistItemResponse::from)
+                .toList();
+        long completed = checklist.stream().filter(c -> Boolean.TRUE.equals(c.isCompleted())).count();
+        List<CommentResponse> comments = taskCommentRepository.findByItemIdWithAuthorOrderByCreatedAtAsc(item.getId())
+                .stream()
+                .map(CommentResponse::from)
+                .toList();
+        List<GitHubCommitLink> links = commitLinkRepository.findByItemIdOrderByCreatedAtDesc(item.getId());
+        String latestCommitUrl = resolveLatestCommitUrl(links);
+        boolean hasSuggested = hasSuggestedCommit(links);
+        List<GitHubCommitLinkResponse> linkDtos = links.stream()
+                .map(GitHubCommitLinkResponse::from)
+                .toList();
+        return BacklogItemResponse.from(
+                item,
+                checklist.size(),
+                completed,
+                checklist,
+                comments,
+                latestCommitUrl,
+                hasSuggested,
+                linkDtos
+        );
+    }
+
+    private String resolveLatestCommitUrl(List<GitHubCommitLink> links) {
+        for (GitHubCommitLink link : links) {
+            if (link.getStatus() == CommitLinkStatus.LINKED) {
+                String url = link.getEffectiveUrl();
+                if (url != null && !url.isBlank()) {
+                    return url;
+                }
+            }
+        }
+        return null;
+    }
+
+    private boolean hasSuggestedCommit(List<GitHubCommitLink> links) {
+        for (GitHubCommitLink link : links) {
+            if (link.getStatus() == CommitLinkStatus.SUGGESTED) {
+                return true;
+            }
+        }
+        return false;
+    }
+}
