@@ -7,6 +7,37 @@ Este repositorio contiene la documentación **SDD (Spec-Driven Development)** co
 
 ---
 
+## Cómo iniciar el proyecto
+
+### Inicio rápido (1 comando en Windows PowerShell)
+
+Desde la raíz del proyecto, ejecuta:
+
+```powershell
+.\start.ps1
+```
+
+El script se encarga automáticamente de:
+1. Comprobar/iniciar **Docker Desktop**.
+2. Levantar **PostgreSQL 16** (`docker compose up -d`) y esperar a que esté `healthy`.
+3. Arrancar el **Backend** (Spring Boot con perfiles `dev,demo`, migraciones Flyway y datos demo) en una ventana nueva.
+4. Arrancar el **Frontend** (Vite, instalando `node_modules` si falta) en otra ventana nueva.
+5. Esperar a `/api/health` y abrir **`http://localhost:5173`** en el navegador.
+
+> **Credenciales demo** (contraseña para todas: `demo1234`):
+> - **OWNER / PO:** `owner@demo.local`
+> - **SM:** `sm@demo.local`
+> - **DEV:** `dev@demo.local` (GitHub: `lucia-dev`)
+> - Código de invitación al equipo demo: `DEMO-2026`
+
+### Inicio manual
+
+1. **Base de datos:** `docker compose up -d`
+2. **Backend:** `cd backend` y `mvn spring-boot:run "-Dspring-boot.run.profiles=dev,demo"`
+3. **Frontend:** `cd frontend`, `npm install` (la primera vez) y `npm run dev`
+
+---
+
 ## Recomendación de Workspace
 
 Al comenzar a implementar, abre la carpeta **`C:\Users\halad\Downloads\agile-organizer-sdd`** como **workspace activo** en Antigravity (o tu editor). El código se generará en `backend/` y `frontend/` junto a `specs/`.
