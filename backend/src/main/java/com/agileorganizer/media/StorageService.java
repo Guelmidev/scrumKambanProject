@@ -43,7 +43,7 @@ public class StorageService {
             Map.entry("text/plain", ".txt"),
             Map.entry("application/zip", ".zip"),
             Map.entry("application/x-zip-compressed", ".zip"),
-            Map.entry("audio/webm", ".webm"),
+            Map.entry("audio/webm", ".weba"),
             Map.entry("audio/mp4", ".m4a"),
             Map.entry("audio/mpeg", ".mp3"),
             Map.entry("audio/ogg", ".ogg"),
@@ -52,25 +52,28 @@ public class StorageService {
     );
 
     private final Path rootDir;
+    private final Path brandingDir;
 
     public StorageService(@Value("${app.storage.dir:uploads}") String storageDir) {
         this.rootDir = Paths.get(storageDir).toAbsolutePath().normalize();
+        this.brandingDir = this.rootDir.resolve("branding").normalize();
         try {
             Files.createDirectories(this.rootDir);
+            Files.createDirectories(this.brandingDir);
         } catch (IOException ex) {
             throw new IllegalStateException("No se pudo inicializar el directorio de almacenamiento: " + this.rootDir, ex);
         }
     }
 
     public StoredFile storeAttachment(MultipartFile file) {
-        return store(file, ALLOWED_ATTACHMENT_MIMES, false);
+        return store(file, ALLOWED_ATTACHMENT_MIMES, false, rootDir);
     }
 
     public StoredFile storeImage(MultipartFile file) {
-        return store(file, ALLOWED_IMAGE_MIMES, true);
+        return store(file, ALLOWED_IMAGE_MIMES, true, brandingDir);
     }
 
-    private StoredFile store(MultipartFile file, Set<String> allowedMimes, boolean brandingLimit) {
+    private StoredFile store(MultipartFile file, Set<String> allowedMimes, boolean brandingLimit, Path targetDir) {
         if (file == null || file.isEmpty()) {
             throw new BusinessException(
                     HttpStatus.BAD_REQUEST,
@@ -123,7 +126,7 @@ public class StorageService {
 
         String ext = EXT_BY_MIME.getOrDefault(rawMime, "");
         String storageKey = UUID.randomUUID() + ext;
-        Path target = resolveSafePath(storageKey);
+        Path target = resolveSafePath(targetDir, storageKey);
 
         try (InputStream in = file.getInputStream()) {
             Files.copy(in, target, StandardCopyOption.REPLACE_EXISTING);
@@ -140,7 +143,15 @@ public class StorageService {
     }
 
     public Resource loadAsResource(String storageKey) {
-        Path path = resolveSafePath(storageKey);
+        return loadAsResource(rootDir, storageKey);
+    }
+
+    public Resource loadBrandingAsResource(String storageKey) {
+        return loadAsResource(brandingDir, storageKey);
+    }
+
+    private Resource loadAsResource(Path baseDir, String storageKey) {
+        Path path = resolveSafePath(baseDir, storageKey);
         if (!Files.exists(path) || !Files.isReadable(path)) {
             throw new BusinessException(
                     HttpStatus.NOT_FOUND,
@@ -162,11 +173,19 @@ public class StorageService {
     }
 
     public void deleteQuietly(String storageKey) {
+        deleteQuietly(rootDir, storageKey);
+    }
+
+    public void deleteBrandingQuietly(String storageKey) {
+        deleteQuietly(brandingDir, storageKey);
+    }
+
+    private void deleteQuietly(Path baseDir, String storageKey) {
         if (storageKey == null || storageKey.isBlank()) {
             return;
         }
         try {
-            Path path = resolveSafePath(storageKey);
+            Path path = resolveSafePath(baseDir, storageKey);
             Files.deleteIfExists(path);
         } catch (Exception ignored) {
         }
@@ -181,6 +200,7 @@ public class StorageService {
         if (lower.endsWith(".pdf")) return "application/pdf";
         if (lower.endsWith(".txt")) return "text/plain";
         if (lower.endsWith(".zip")) return "application/zip";
+        if (lower.endsWith(".weba")) return "audio/webm";
         if (lower.endsWith(".m4a")) return "audio/mp4";
         if (lower.endsWith(".mp3")) return "audio/mpeg";
         if (lower.endsWith(".ogg")) return "audio/ogg";
@@ -203,7 +223,7 @@ public class StorageService {
         return url.substring("/api/media/files/".length());
     }
 
-    private Path resolveSafePath(String storageKey) {
+    private Path resolveSafePath(Path baseDir, String storageKey) {
         if (storageKey == null || storageKey.isBlank()
                 || storageKey.contains("..") || storageKey.contains("/") || storageKey.contains("\\")) {
             throw new BusinessException(
@@ -213,8 +233,8 @@ public class StorageService {
                     "Verifica la URL del archivo."
             );
         }
-        Path resolved = rootDir.resolve(storageKey).normalize();
-        if (!resolved.startsWith(rootDir)) {
+        Path resolved = baseDir.resolve(storageKey).normalize();
+        if (!resolved.startsWith(baseDir)) {
             throw new BusinessException(
                     HttpStatus.BAD_REQUEST,
                     "INVALID_STORAGE_KEY",

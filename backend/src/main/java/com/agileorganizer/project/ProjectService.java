@@ -1,6 +1,8 @@
 package com.agileorganizer.project;
 
 import com.agileorganizer.calendar.CalendarService;
+import com.agileorganizer.chat.ExternalChatWebhookService;
+import com.agileorganizer.exception.BusinessException;
 import com.agileorganizer.project.dto.CreateProjectRequest;
 import com.agileorganizer.project.dto.ProjectResponse;
 import com.agileorganizer.project.dto.UpdateProjectSettingsRequest;
@@ -11,6 +13,7 @@ import com.agileorganizer.sprint.SprintStatus;
 import com.agileorganizer.team.TeamMember;
 import com.agileorganizer.team.TeamRole;
 import com.agileorganizer.team.TeamService;
+import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -28,17 +31,20 @@ public class ProjectService {
     private final TeamService teamService;
     private final SprintRepository sprintRepository;
     private final CalendarService calendarService;
+    private final ExternalChatWebhookService externalChatWebhookService;
 
     public ProjectService(ProjectRepository projectRepository,
                           TeamAccessGuard teamAccessGuard,
                           TeamService teamService,
                           SprintRepository sprintRepository,
-                          CalendarService calendarService) {
+                          CalendarService calendarService,
+                          ExternalChatWebhookService externalChatWebhookService) {
         this.projectRepository = projectRepository;
         this.teamAccessGuard = teamAccessGuard;
         this.teamService = teamService;
         this.sprintRepository = sprintRepository;
         this.calendarService = calendarService;
+        this.externalChatWebhookService = externalChatWebhookService;
     }
 
     @Transactional
@@ -113,6 +119,14 @@ public class ProjectService {
         }
         if (request.chatWebhookUrl() != null) {
             String trimmed = request.chatWebhookUrl().trim();
+            if (!trimmed.isEmpty() && !externalChatWebhookService.isValidWebhookUrl(trimmed)) {
+                throw new BusinessException(
+                        HttpStatus.BAD_REQUEST,
+                        "VALIDATION_ERROR",
+                        "La URL del webhook de chat no es válida o apunta a una red privada.",
+                        "Usa una URL https:// pública válida (por ejemplo, de Slack, Discord o Teams)."
+                );
+            }
             project.setChatWebhookUrl(trimmed.isEmpty() ? null : trimmed);
         }
 

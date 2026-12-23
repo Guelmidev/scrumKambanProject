@@ -19,6 +19,7 @@ import java.util.Arrays;
 import java.util.Deque;
 import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.atomic.AtomicInteger;
 
 @RestController
 @RequestMapping("/api/auth")
@@ -26,11 +27,14 @@ public class AuthController {
 
     private static final int MAX_LOGIN_ATTEMPTS = 20;
     private static final long WINDOW_SECONDS = 60;
+    private static final int EVICTION_INTERVAL = 100;
+    private static final int MAX_TRACKED_IPS = 1000;
 
     private final AuthService authService;
     private final JwtService jwtService;
     private final boolean rateLimitEnabled;
     private final Map<String, Deque<Instant>> attemptsByIp = new ConcurrentHashMap<>();
+    private final AtomicInteger rateLimitChecks = new AtomicInteger(0);
 
     public AuthController(AuthService authService, JwtService jwtService, Environment environment) {
         this.authService = authService;
@@ -63,21 +67,42 @@ public class AuthController {
         String key = ip != null ? ip : "unknown";
         Instant now = Instant.now();
         Instant cutoff = now.minusSeconds(WINDOW_SECONDS);
-        Deque<Instant> timestamps = attemptsByIp.computeIfAbsent(key, ignored -> new ArrayDeque<>());
-        synchronized (timestamps) {
+
+        if (rateLimitChecks.incrementAndGet() % EVICTION_INTERVAL == 0 || attemptsByIp.size() > MAX_TRACKED_IPS) {
+            evictExpiredRateLimitEntries(cutoff);
+        }
+
+        boolean[] exceeded = {false};
+        attemptsByIp.compute(key, (ignored, existing) -> {
+            Deque<Instant> timestamps = existing != null ? existing : new ArrayDeque<>();
             while (!timestamps.isEmpty() && timestamps.peekFirst().isBefore(cutoff)) {
                 timestamps.pollFirst();
             }
             if (timestamps.size() >= MAX_LOGIN_ATTEMPTS) {
-                throw new BusinessException(
-                        HttpStatus.TOO_MANY_REQUESTS,
-                        "RATE_LIMIT_EXCEEDED",
-                        "Demasiados intentos de inicio de sesión.",
-                        "Espera un minuto antes de volver a intentarlo."
-                );
+                exceeded[0] = true;
+            } else {
+                timestamps.addLast(now);
             }
-            timestamps.addLast(now);
+            return timestamps;
+        });
+
+        if (exceeded[0]) {
+            throw new BusinessException(
+                    HttpStatus.TOO_MANY_REQUESTS,
+                    "RATE_LIMIT_EXCEEDED",
+                    "Demasiados intentos de inicio de sesión.",
+                    "Espera un minuto antes de volver a intentarlo."
+            );
         }
+    }
+
+    private void evictExpiredRateLimitEntries(Instant cutoff) {
+        attemptsByIp.forEach((k, q) -> attemptsByIp.computeIfPresent(k, (ignored, timestamps) -> {
+            while (!timestamps.isEmpty() && timestamps.peekFirst().isBefore(cutoff)) {
+                timestamps.pollFirst();
+            }
+            return timestamps.isEmpty() ? null : timestamps;
+        }));
     }
 
     @PostMapping("/logout")

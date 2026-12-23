@@ -1,5 +1,7 @@
 package com.agileorganizer;
 
+import com.agileorganizer.media.ItemAttachment;
+import com.agileorganizer.media.ItemAttachmentRepository;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import jakarta.servlet.http.Cookie;
@@ -44,6 +46,9 @@ class MediaAndWorkflowIntegrationTest {
 
     @Autowired
     private ObjectMapper objectMapper;
+
+    @Autowired
+    private ItemAttachmentRepository attachmentRepository;
 
     @Test
     void attachmentsCoverAndSvgRejection() throws Exception {
@@ -90,6 +95,11 @@ class MediaAndWorkflowIntegrationTest {
                 .andExpect(header().string("X-Content-Type-Options", "nosniff"))
                 .andExpect(content().contentType("image/png"));
 
+        // Private attachment must NOT be exposed through public branding endpoint
+        ItemAttachment saved = attachmentRepository.findById(UUID.fromString(attachmentId)).orElseThrow();
+        mockMvc.perform(get("/api/media/files/{key}", saved.getStorageKey()).cookie(f.ownerCookie))
+                .andExpect(status().isNotFound());
+
         // Delete attachment clears coverAttachmentId
         mockMvc.perform(delete("/api/attachments/{id}", attachmentId).cookie(f.ownerCookie))
                 .andExpect(status().isNoContent());
@@ -122,6 +132,26 @@ class MediaAndWorkflowIntegrationTest {
         mockMvc.perform(delete("/api/users/me/avatar").cookie(f.ownerCookie))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.avatarUrl").value(nullValue()));
+    }
+
+    @Test
+    void audioWebmUsesDistinctWebaExtensionAndContentType() throws Exception {
+        Fixture f = setupProjectFixture();
+        String itemId = createItem(f.ownerCookie, f.projectId, "Nota de voz", List.of("audio"));
+        MockMultipartFile audioFile = new MockMultipartFile(
+                "file", "voz.webm", "audio/webm", new byte[]{0x1A, 0x45, (byte) 0xDF, (byte) 0xA3, 0x01, 0x02}
+        );
+
+        MvcResult uploadRes = mockMvc.perform(multipart("/api/items/{id}/attachments", itemId)
+                        .file(audioFile)
+                        .cookie(f.ownerCookie))
+                .andExpect(status().isCreated())
+                .andExpect(jsonPath("$.mimeType").value("audio/webm"))
+                .andReturn();
+        String attachmentId = objectMapper.readTree(uploadRes.getResponse().getContentAsString()).get("id").asText();
+        ItemAttachment saved = attachmentRepository.findById(UUID.fromString(attachmentId)).orElseThrow();
+        org.junit.jupiter.api.Assertions.assertTrue(saved.getStorageKey().endsWith(".weba"),
+                "Expected audio/webm to use .weba extension, got: " + saved.getStorageKey());
     }
 
     @Test

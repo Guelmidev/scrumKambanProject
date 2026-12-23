@@ -31,8 +31,11 @@ public class RealtimeController {
         UUID resolvedTeamId = teamId;
         if (projectId != null) {
             TeamAccessGuard.ProjectContext ctx = teamAccessGuard.requireProjectMembership(projectId, principal.id());
-            if (resolvedTeamId == null) {
-                resolvedTeamId = ctx.project().getTeam().getId();
+            UUID projectTeamId = ctx.project().getTeam().getId();
+            if (teamId != null && !teamId.equals(projectTeamId)) {
+                teamAccessGuard.requireMembership(teamId, principal.id());
+            } else {
+                resolvedTeamId = projectTeamId;
             }
         } else if (teamId != null) {
             teamAccessGuard.requireMembership(teamId, principal.id());

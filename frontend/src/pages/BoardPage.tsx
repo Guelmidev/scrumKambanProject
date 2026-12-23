@@ -63,11 +63,9 @@ export function BoardPage() {
   }, []);
 
   useEffect(() => {
-    const paramItem = searchParams.get('item');
-    if (paramItem) setActiveItemId(paramItem);
-    const paramAssignee = searchParams.get('assigneeId');
-    if (paramAssignee !== null) setAssigneeFilter(paramAssignee);
-    if (searchParams.get('filter') === 'commits') setOnlySuggestedCommits(true);
+    setActiveItemId(searchParams.get('item'));
+    setAssigneeFilter(searchParams.get('assigneeId') ?? '');
+    setOnlySuggestedCommits(searchParams.get('filter') === 'commits');
   }, [searchParams]);
 
   const loadItems = useCallback(async (silent = false) => {
@@ -107,6 +105,16 @@ export function BoardPage() {
       },
     },
   });
+
+  const handleOpenItem = useCallback(
+    (id: string) => {
+      setActiveItemId(id);
+      const next = new URLSearchParams(searchParams);
+      next.set('item', id);
+      setSearchParams(next, { replace: true });
+    },
+    [searchParams, setSearchParams]
+  );
 
   const handleCloseDrawer = useCallback(() => {
     setActiveItemId(null);
@@ -545,7 +553,7 @@ export function BoardPage() {
           onTransition={async (item, target) => {
             await handleTransition(item, target);
           }}
-          onOpenItem={setActiveItemId}
+          onOpenItem={handleOpenItem}
           onConfirmCommit={handleConfirmCommit}
           onDismissCommit={handleDismissCommit}
         />
@@ -558,7 +566,7 @@ export function BoardPage() {
           onTransition={async (item, target) => {
             await handleTransition(item, target);
           }}
-          onOpenItem={setActiveItemId}
+          onOpenItem={handleOpenItem}
         />
       )}
 

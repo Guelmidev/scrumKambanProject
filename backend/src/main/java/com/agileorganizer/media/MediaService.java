@@ -207,7 +207,7 @@ public class MediaService {
         StorageService.StoredFile stored = storageService.storeImage(file);
         user.setAvatarUrl("/api/media/files/" + stored.storageKey());
         user = userRepository.saveAndFlush(user);
-        storageService.deleteQuietly(oldKey);
+        storageService.deleteBrandingQuietly(oldKey);
         return UserProfileResponse.from(user);
     }
 
@@ -224,7 +224,7 @@ public class MediaService {
         String oldKey = storageService.extractKeyFromUrl(user.getAvatarUrl());
         user.setAvatarUrl(null);
         user = userRepository.saveAndFlush(user);
-        storageService.deleteQuietly(oldKey);
+        storageService.deleteBrandingQuietly(oldKey);
         return UserProfileResponse.from(user);
     }
 
@@ -237,7 +237,7 @@ public class MediaService {
         StorageService.StoredFile stored = storageService.storeImage(file);
         project.setLogoUrl("/api/media/files/" + stored.storageKey());
         project = projectRepository.saveAndFlush(project);
-        storageService.deleteQuietly(oldKey);
+        storageService.deleteBrandingQuietly(oldKey);
         return ProjectResponse.from(project, ctx.membership().getRole(), findLatestCode(project));
     }
 
@@ -249,7 +249,7 @@ public class MediaService {
         String oldKey = storageService.extractKeyFromUrl(project.getLogoUrl());
         project.setLogoUrl(null);
         project = projectRepository.saveAndFlush(project);
-        storageService.deleteQuietly(oldKey);
+        storageService.deleteBrandingQuietly(oldKey);
         return ProjectResponse.from(project, ctx.membership().getRole(), findLatestCode(project));
     }
 
@@ -262,7 +262,7 @@ public class MediaService {
         StorageService.StoredFile stored = storageService.storeImage(file);
         project.setBannerUrl("/api/media/files/" + stored.storageKey());
         project = projectRepository.saveAndFlush(project);
-        storageService.deleteQuietly(oldKey);
+        storageService.deleteBrandingQuietly(oldKey);
         return ProjectResponse.from(project, ctx.membership().getRole(), findLatestCode(project));
     }
 
@@ -274,12 +274,12 @@ public class MediaService {
         String oldKey = storageService.extractKeyFromUrl(project.getBannerUrl());
         project.setBannerUrl(null);
         project = projectRepository.saveAndFlush(project);
-        storageService.deleteQuietly(oldKey);
+        storageService.deleteBrandingQuietly(oldKey);
         return ProjectResponse.from(project, ctx.membership().getRole(), findLatestCode(project));
     }
 
     public DownloadedFile loadPublicBrandingFile(String storageKey) {
-        Resource resource = storageService.loadAsResource(storageKey);
+        Resource resource = storageService.loadBrandingAsResource(storageKey);
         String mime = storageService.detectContentType(storageKey);
         return new DownloadedFile(resource, storageKey, mime, storageService.isInlineSafe(mime));
     }

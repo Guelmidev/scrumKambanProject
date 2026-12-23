@@ -128,12 +128,15 @@ export function TaskDetailDrawer({
   const streamRef = useRef<MediaStream | null>(null);
   const chunksRef = useRef<BlobPart[]>([]);
 
-  // Ref for auto-save debounce
+  // Ref for auto-save debounce & serialized PATCH queue
   const autoSaveTimerRef = useRef<number | null>(null);
+  const pendingPatchRef = useRef<UpdateItemRequest>({});
+  const saveQueueRef = useRef<Promise<void>>(Promise.resolve());
   const itemRef = useRef<BacklogItem | null>(null);
   itemRef.current = item;
 
   const hydrate = (data: BacklogItem) => {
+    itemRef.current = data;
     setItem(data);
     setTitle(data.title);
     setDescription(data.description ?? '');
@@ -148,16 +151,31 @@ export function TaskDetailDrawer({
     setScheduledEnd(toDateTimeLocalInput(data.scheduledEnd));
   };
 
-  const persistPatch = useCallback(
-    async (patch: UpdateItemRequest) => {
+  const flushPendingSave = useCallback(() => {
+    if (autoSaveTimerRef.current !== null) {
+      window.clearTimeout(autoSaveTimerRef.current);
+      autoSaveTimerRef.current = null;
+    }
+    const merged = pendingPatchRef.current;
+    if (Object.keys(merged).length === 0) {
+      return saveQueueRef.current;
+    }
+    const snapshotId = itemRef.current?.id;
+    if (!snapshotId) {
+      return saveQueueRef.current;
+    }
+    pendingPatchRef.current = {};
+    setSaveState('saving');
+
+    const run = saveQueueRef.current.then(async () => {
       const current = itemRef.current;
-      if (!current) return;
-      setSaveState('saving');
+      if (!current || current.id !== snapshotId) return;
       try {
         const updated = await itemApi.updateItem(current.id, {
-          ...patch,
+          ...merged,
           version: current.version,
         });
+        itemRef.current = updated;
         setItem(updated);
         onItemChanged(updated);
         setSaveState('saved');
@@ -166,23 +184,38 @@ export function TaskDetailDrawer({
         setSaveState('idle');
         showError(err, 'No se pudo guardar automáticamente.');
       }
+    });
+    saveQueueRef.current = run;
+    return run;
+  }, [onItemChanged, showError]);
+
+  const persistPatch = useCallback(
+    (patch: UpdateItemRequest) => {
+      pendingPatchRef.current = { ...pendingPatchRef.current, ...patch };
+      return flushPendingSave();
     },
-    [onItemChanged, showError]
+    [flushPendingSave]
   );
 
   const scheduleAutoSave = useCallback(
     (patch: UpdateItemRequest) => {
+      pendingPatchRef.current = { ...pendingPatchRef.current, ...patch };
       if (autoSaveTimerRef.current !== null) {
         window.clearTimeout(autoSaveTimerRef.current);
       }
       setSaveState('saving');
       autoSaveTimerRef.current = window.setTimeout(() => {
         autoSaveTimerRef.current = null;
-        void persistPatch(patch);
+        void flushPendingSave();
       }, 600);
     },
-    [persistPatch]
+    [flushPendingSave]
   );
+
+  const handleClose = useCallback(() => {
+    void flushPendingSave();
+    onClose();
+  }, [flushPendingSave, onClose]);
 
   const stopActiveRecording = () => {
     if (recorderRef.current && recorderRef.current.state !== 'inactive') {
@@ -225,32 +258,37 @@ export function TaskDetailDrawer({
       });
     return () => {
       active = false;
-      if (autoSaveTimerRef.current !== null) {
-        window.clearTimeout(autoSaveTimerRef.current);
-      }
+      void flushPendingSave();
       if (streamRef.current) {
         streamRef.current.getTracks().forEach((t) => t.stop());
         streamRef.current = null;
       }
     };
-  }, [itemId, onClose, showError]);
+  }, [itemId, onClose, showError, flushPendingSave]);
 
   if (!itemId) return null;
 
   const uploadFiles = async (files: File[]) => {
-    if (!item || files.length === 0) return;
+    const startItem = itemRef.current;
+    if (!startItem || files.length === 0) return;
     setUploading(true);
     try {
-      let nextAttachments = [...(item.attachments ?? [])];
+      const uploadedList: Attachment[] = [];
       for (const file of files) {
-        const uploaded = await itemApi.uploadAttachment(item.id, file);
-        nextAttachments = [uploaded, ...nextAttachments];
+        const uploaded = await itemApi.uploadAttachment(startItem.id, file);
+        uploadedList.push(uploaded);
       }
+      const latest = itemRef.current;
+      if (!latest || latest.id !== startItem.id) return;
+      const existingIds = new Set((latest.attachments ?? []).map((a) => a.id));
+      const newOnes = uploadedList.reverse().filter((a) => !existingIds.has(a.id));
+      const nextAttachments = [...newOnes, ...(latest.attachments ?? [])];
       const updated: BacklogItem = {
-        ...item,
+        ...latest,
         attachments: nextAttachments,
         attachmentCount: nextAttachments.length,
       };
+      itemRef.current = updated;
       setItem(updated);
       onItemChanged(updated);
       setActiveTab('activity');
@@ -281,18 +319,22 @@ export function TaskDetailDrawer({
   };
 
   const handleDeleteAttachment = async (attachmentId: string) => {
-    if (!item) return;
+    const startItem = itemRef.current;
+    if (!startItem) return;
     try {
       await itemApi.deleteAttachment(attachmentId);
-      const nextAttachments = (item.attachments ?? []).filter((a) => a.id !== attachmentId);
-      const clearedCover = item.coverAttachmentId === attachmentId;
+      const latest = itemRef.current;
+      if (!latest || latest.id !== startItem.id) return;
+      const nextAttachments = (latest.attachments ?? []).filter((a) => a.id !== attachmentId);
+      const clearedCover = latest.coverAttachmentId === attachmentId;
       const updated: BacklogItem = {
-        ...item,
+        ...latest,
         attachments: nextAttachments,
         attachmentCount: nextAttachments.length,
-        coverAttachmentId: clearedCover ? null : item.coverAttachmentId,
-        coverUrl: clearedCover ? null : item.coverUrl,
+        coverAttachmentId: clearedCover ? null : latest.coverAttachmentId,
+        coverUrl: clearedCover ? null : latest.coverUrl,
       };
+      itemRef.current = updated;
       setItem(updated);
       onItemChanged(updated);
       setLightboxIndex(null);
@@ -393,17 +435,21 @@ export function TaskDetailDrawer({
 
   const handleAddChecklist = async (e: FormEvent) => {
     e.preventDefault();
-    if (!item || !newCheckText.trim()) return;
+    const startItem = itemRef.current;
+    if (!startItem || !newCheckText.trim()) return;
     setAddingCheck(true);
     try {
-      const created = await itemApi.addChecklistItem(item.id, { text: newCheckText.trim() });
-      const nextChecklist = [...item.checklist, created];
+      const created = await itemApi.addChecklistItem(startItem.id, { text: newCheckText.trim() });
+      const latest = itemRef.current;
+      if (!latest || latest.id !== startItem.id) return;
+      const nextChecklist = [...latest.checklist, created];
       const updated: BacklogItem = {
-        ...item,
+        ...latest,
         checklist: nextChecklist,
         checklistTotal: nextChecklist.length,
         checklistCompleted: nextChecklist.filter((c) => c.isCompleted).length,
       };
+      itemRef.current = updated;
       setItem(updated);
       onItemChanged(updated);
       setNewCheckText('');
@@ -415,16 +461,20 @@ export function TaskDetailDrawer({
   };
 
   const handleToggleChecklist = async (checkId: string, current: boolean) => {
-    if (!item) return;
+    const startItem = itemRef.current;
+    if (!startItem) return;
     try {
       const saved = await itemApi.updateChecklistItem(checkId, { isCompleted: !current });
-      const nextChecklist = item.checklist.map((c) => (c.id === checkId ? saved : c));
+      const latest = itemRef.current;
+      if (!latest || latest.id !== startItem.id) return;
+      const nextChecklist = latest.checklist.map((c) => (c.id === checkId ? saved : c));
       const updated: BacklogItem = {
-        ...item,
+        ...latest,
         checklist: nextChecklist,
         checklistTotal: nextChecklist.length,
         checklistCompleted: nextChecklist.filter((c) => c.isCompleted).length,
       };
+      itemRef.current = updated;
       setItem(updated);
       onItemChanged(updated);
     } catch (err) {
@@ -552,7 +602,7 @@ export function TaskDetailDrawer({
       aria-modal="true"
       aria-label="Detalle de tarea"
       className="fixed inset-0 z-40 flex justify-end bg-black/35 backdrop-blur-[1px]"
-      onClick={onClose}
+      onClick={handleClose}
     >
       <aside
         className="ao-popover flex h-full w-full max-w-xl flex-col border-l border-border-subtle bg-surface"
@@ -598,7 +648,7 @@ export function TaskDetailDrawer({
             )}
             <button
               type="button"
-              onClick={onClose}
+              onClick={handleClose}
               aria-label="Cerrar panel"
               className="inline-flex h-8 w-8 items-center justify-center rounded-md text-text-secondary transition-colors hover:bg-app hover:text-text-primary cursor-pointer"
             >
@@ -1255,7 +1305,7 @@ export function TaskDetailDrawer({
                                   setEditingCommentText(comment.content);
                                 }}
                                 title="Editar comentario"
-                                className="opacity-0 group-hover:opacity-100 rounded p-0.5 text-text-secondary hover:text-accent cursor-pointer"
+                                className="opacity-100 sm:opacity-0 sm:group-hover:opacity-100 focus:opacity-100 rounded p-0.5 text-text-secondary hover:text-accent cursor-pointer"
                               >
                                 <Pencil className="h-3 w-3" />
                               </button>
@@ -1265,7 +1315,7 @@ export function TaskDetailDrawer({
                                 type="button"
                                 onClick={() => void handleDeleteComment(comment.id)}
                                 title="Eliminar comentario"
-                                className="opacity-0 group-hover:opacity-100 rounded p-0.5 text-text-secondary hover:text-red-500 cursor-pointer"
+                                className="opacity-100 sm:opacity-0 sm:group-hover:opacity-100 focus:opacity-100 rounded p-0.5 text-text-secondary hover:text-red-500 cursor-pointer"
                               >
                                 <Trash2 className="h-3 w-3" />
                               </button>

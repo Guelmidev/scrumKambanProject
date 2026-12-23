@@ -454,6 +454,48 @@ export function AppShell() {
         </div>
       )}
 
+      {/* Nivel EQUIPO móvil / tablet (< lg) */}
+      {selectedTeam && (
+        <nav
+          aria-label="Navegación de equipo"
+          className="no-print flex h-10 items-center gap-1 overflow-x-auto border-b border-border-subtle bg-app/70 px-4 lg:hidden"
+        >
+          <NavLink
+            to="/projects"
+            className={({ isActive }) =>
+              `inline-flex shrink-0 items-center gap-1.5 rounded-md px-2.5 py-1 text-xs font-medium transition-colors ${
+                isActive ? 'bg-surface text-accent shadow-xs' : 'text-text-secondary hover:text-text-primary'
+              }`
+            }
+          >
+            <FolderKanban className="h-3.5 w-3.5" />
+            Proyectos
+          </NavLink>
+          <NavLink
+            to="/team"
+            className={({ isActive }) =>
+              `inline-flex shrink-0 items-center gap-1.5 rounded-md px-2.5 py-1 text-xs font-medium transition-colors ${
+                isActive ? 'bg-surface text-accent shadow-xs' : 'text-text-secondary hover:text-text-primary'
+              }`
+            }
+          >
+            <Users className="h-3.5 w-3.5" />
+            Equipo
+          </NavLink>
+          <NavLink
+            to="/chat"
+            className={({ isActive }) =>
+              `inline-flex shrink-0 items-center gap-1.5 rounded-md px-2.5 py-1 text-xs font-medium transition-colors ${
+                isActive ? 'bg-surface text-accent shadow-xs' : 'text-text-secondary hover:text-text-primary'
+              }`
+            }
+          >
+            <MessageCircle className="h-3.5 w-3.5" />
+            Chat
+          </NavLink>
+        </nav>
+      )}
+
       {/* Sub-barra contextual de módulos (estilo Odoo) */}
       {showContextualNav && (
         <nav

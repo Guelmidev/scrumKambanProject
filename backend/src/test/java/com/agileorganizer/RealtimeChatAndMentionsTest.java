@@ -248,6 +248,56 @@ class RealtimeChatAndMentionsTest {
                 .andExpect(status().isNoContent());
     }
 
+    @Test
+    void realtimeStreamRejectsForeignTeamIdWithOwnProjectId() throws Exception {
+        Fixture f = setupTwoMemberTeam();
+
+        // Register an unrelated user and create a foreign team
+        MvcResult otherReg = mockMvc.perform(post("/api/auth/register")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(objectMapper.writeValueAsString(Map.of(
+                                "name", "Foreign User",
+                                "email", "foreign-" + UUID.randomUUID() + "@test.local",
+                                "password", "pass1234"
+                        ))))
+                .andExpect(status().isCreated())
+                .andReturn();
+        Cookie foreignCookie = otherReg.getResponse().getCookie("ao_session");
+
+        MvcResult foreignTeamRes = mockMvc.perform(post("/api/teams")
+                        .cookie(foreignCookie)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(objectMapper.writeValueAsString(Map.of("name", "Foreign Team"))))
+                .andExpect(status().isCreated())
+                .andReturn();
+        String foreignTeamId = objectMapper.readTree(foreignTeamRes.getResponse().getContentAsString()).get("id").asText();
+
+        mockMvc.perform(get("/api/realtime/stream")
+                        .param("projectId", f.projectId)
+                        .param("teamId", foreignTeamId)
+                        .cookie(f.ownerCookie))
+                .andExpect(status().isForbidden());
+    }
+
+    @Test
+    void projectSettingsRejectSsrfChatWebhookUrls() throws Exception {
+        Fixture f = setupTwoMemberTeam();
+
+        for (String badUrl : new String[]{
+                "http://127.0.0.1:8080/internal",
+                "https://169.254.169.254/latest/meta-data/",
+                "https://10.0.0.1/hook",
+                "http://hooks.slack.com/services/TEST/TEST/TEST"
+        }) {
+            mockMvc.perform(patch("/api/projects/{id}/settings", f.projectId)
+                            .cookie(f.ownerCookie)
+                            .contentType(MediaType.APPLICATION_JSON)
+                            .content(objectMapper.writeValueAsString(Map.of("chatWebhookUrl", badUrl))))
+                    .andExpect(status().isBadRequest())
+                    .andExpect(jsonPath("$.code").value("VALIDATION_ERROR"));
+        }
+    }
+
     private Fixture setupTwoMemberTeam() throws Exception {
         String ownerEmail = "owner-" + UUID.randomUUID() + "@test.local";
         MvcResult ownerReg = mockMvc.perform(post("/api/auth/register")

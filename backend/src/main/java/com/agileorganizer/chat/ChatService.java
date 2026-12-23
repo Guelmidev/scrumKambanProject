@@ -325,6 +325,7 @@ public class ChatService {
 
         UUID teamId = message.getTeam().getId();
         ChatChannelType channel = message.getChannelType();
+        UUID channelId = message.getChannelId();
         UUID senderId = message.getSender().getId();
         UUID recipientId = message.getRecipient() != null ? message.getRecipient().getId() : null;
 
@@ -333,6 +334,14 @@ public class ChatService {
         if (channel == ChatChannelType.DM) {
             List<UUID> targets = recipientId != null ? List.of(senderId, recipientId) : List.of(senderId);
             realtimeHub.publishToUsers(targets, "chat:deleted", evt);
+        } else if (channel == ChatChannelType.CHANNEL && channelId != null) {
+            chatChannelRepository.findById(channelId).ifPresentOrElse(ch -> {
+                if (Boolean.TRUE.equals(ch.getIsPrivate())) {
+                    realtimeHub.publishToUsers(ch.getMemberIds(), "chat:deleted", evt);
+                } else {
+                    realtimeHub.publishToTeam(teamId, "chat:deleted", evt);
+                }
+            }, () -> realtimeHub.publishToTeam(teamId, "chat:deleted", evt));
         } else {
             realtimeHub.publishToTeam(teamId, "chat:deleted", evt);
         }

@@ -23,6 +23,7 @@ interface ProjectStats {
   done: number;
   blocked: number;
   participantIds: string[];
+  error?: boolean;
 }
 
 export function ProjectsPage() {
@@ -56,7 +57,10 @@ export function ProjectsPage() {
           );
           return [proj.id, { total, active: activeCount, done, blocked, participantIds }] as const;
         } catch {
-          return [proj.id, { total: 0, active: 0, done: 0, blocked: 0, participantIds: [] as string[] }] as const;
+          return [
+            proj.id,
+            { total: 0, active: 0, done: 0, blocked: 0, participantIds: [] as string[], error: true },
+          ] as const;
         }
       })
     )
@@ -242,23 +246,32 @@ export function ProjectsPage() {
 
                   {/* Progreso de tareas */}
                   <div className="space-y-1.5">
-                    <div className="flex items-center justify-between text-[11px] tabular-nums">
-                      <span className="text-text-secondary">
-                        {st.active} activa{st.active === 1 ? '' : 's'} · {st.done} hecha{st.done === 1 ? '' : 's'}
-                      </span>
-                      <span className="font-semibold text-text-primary">{pct}%</span>
-                    </div>
-                    <div className="h-1.5 w-full overflow-hidden rounded-full bg-app">
-                      <div
-                        className="h-full rounded-full bg-accent transition-[width] duration-300"
-                        style={{ width: `${pct}%` }}
-                      />
-                    </div>
-                    {st.blocked > 0 && (
-                      <p className="ao-badge-danger inline-flex items-center gap-1 rounded border px-1.5 py-0.5 text-[10px] font-medium tabular-nums">
-                        <AlertOctagon className="h-3 w-3" />
-                        {st.blocked} bloqueada{st.blocked === 1 ? '' : 's'}
-                      </p>
+                    {st.error ? (
+                      <div className="flex items-center justify-between text-[11px] text-text-secondary">
+                        <span>Resumen de tareas</span>
+                        <span className="italic">No disponible</span>
+                      </div>
+                    ) : (
+                      <>
+                        <div className="flex items-center justify-between text-[11px] tabular-nums">
+                          <span className="text-text-secondary">
+                            {st.active} activa{st.active === 1 ? '' : 's'} · {st.done} hecha{st.done === 1 ? '' : 's'}
+                          </span>
+                          <span className="font-semibold text-text-primary">{pct}%</span>
+                        </div>
+                        <div className="h-1.5 w-full overflow-hidden rounded-full bg-app">
+                          <div
+                            className="h-full rounded-full bg-accent transition-[width] duration-300"
+                            style={{ width: `${pct}%` }}
+                          />
+                        </div>
+                        {st.blocked > 0 && (
+                          <p className="ao-badge-danger inline-flex items-center gap-1 rounded border px-1.5 py-0.5 text-[10px] font-medium tabular-nums">
+                            <AlertOctagon className="h-3 w-3" />
+                            {st.blocked} bloqueada{st.blocked === 1 ? '' : 's'}
+                          </p>
+                        )}
+                      </>
                     )}
                   </div>
 

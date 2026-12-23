@@ -49,6 +49,7 @@ export function ChatPage() {
   const [creatingCh, setCreatingCh] = useState(false);
 
   const bottomRef = useRef<HTMLDivElement>(null);
+  const loadReqIdRef = useRef(0);
 
   // Sync active selection from URL params
   useEffect(() => {
@@ -116,13 +117,27 @@ export function ChatPage() {
   }, [loadChannels]);
 
   const loadMessages = useCallback(async () => {
+    const reqId = ++loadReqIdRef.current;
     if (!selectedTeam?.id) {
       setMessages([]);
+      setLoading(false);
       return;
     }
-    if (channelType === 'DM' && !peerId) return;
-    if (channelType === 'PROJECT' && !projectId) return;
-    if (channelType === 'CHANNEL' && !customChannelId) return;
+    if (channelType === 'DM' && !peerId) {
+      setMessages([]);
+      setLoading(false);
+      return;
+    }
+    if (channelType === 'PROJECT' && !projectId) {
+      setMessages([]);
+      setLoading(false);
+      return;
+    }
+    if (channelType === 'CHANNEL' && !customChannelId) {
+      setMessages([]);
+      setLoading(false);
+      return;
+    }
 
     setLoading(true);
     try {
@@ -132,13 +147,17 @@ export function ChatPage() {
         channelId: customChannelId ?? undefined,
         limit: 80,
       });
+      if (reqId !== loadReqIdRef.current) return;
       setMessages(data);
       scrollToBottom();
     } catch (err) {
+      if (reqId !== loadReqIdRef.current) return;
       setMessages([]);
       showError(err, 'No se pudieron cargar los mensajes.');
     } finally {
-      setLoading(false);
+      if (reqId === loadReqIdRef.current) {
+        setLoading(false);
+      }
     }
   }, [selectedTeam?.id, channelType, peerId, projectId, customChannelId, showError]);
 
@@ -344,7 +363,7 @@ export function ChatPage() {
                         type="button"
                         onClick={() => void handleDeleteChannel(ch)}
                         title="Eliminar canal"
-                        className="opacity-0 group-hover:opacity-100 rounded p-1 text-text-secondary hover:text-red-500 cursor-pointer"
+                        className="opacity-100 sm:opacity-0 sm:group-hover:opacity-100 focus:opacity-100 rounded p-1 text-text-secondary hover:text-red-500 cursor-pointer"
                       >
                         <Trash2 className="h-3 w-3" />
                       </button>
@@ -506,7 +525,7 @@ export function ChatPage() {
                             type="button"
                             onClick={() => void handleDeleteMessage(msg.id)}
                             title="Eliminar mensaje"
-                            className="opacity-0 group-hover:opacity-100 rounded p-1 text-text-secondary hover:text-red-500 cursor-pointer"
+                            className="opacity-100 sm:opacity-0 sm:group-hover:opacity-100 focus:opacity-100 rounded p-1 text-text-secondary hover:text-red-500 cursor-pointer"
                           >
                             <Trash2 className="h-3.5 w-3.5" />
                           </button>

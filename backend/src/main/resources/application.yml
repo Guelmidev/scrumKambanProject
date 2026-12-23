@@ -51,3 +51,5 @@ app:
     secure: ${COOKIE_SECURE:false}
   storage:
     dir: ${STORAGE_DIR:uploads}
+  webhooks:
+    allow-private-hosts: ${ALLOW_PRIVATE_WEBHOOKS:false}
