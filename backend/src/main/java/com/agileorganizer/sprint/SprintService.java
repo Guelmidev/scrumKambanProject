@@ -6,7 +6,10 @@ import com.agileorganizer.exception.BusinessException;
 import com.agileorganizer.item.BacklogItem;
 import com.agileorganizer.item.BacklogItemRepository;
 import com.agileorganizer.item.ItemStatus;
+import com.agileorganizer.item.ItemType;
+import com.agileorganizer.item.Priority;
 import com.agileorganizer.project.Project;
+import com.agileorganizer.project.ProjectRepository;
 import com.agileorganizer.security.TeamAccessGuard;
 import com.agileorganizer.sprint.dto.*;
 import com.agileorganizer.team.TeamRole;
@@ -26,6 +29,7 @@ public class SprintService {
     private final SprintRepository sprintRepository;
     private final RetrospectiveNoteRepository retrospectiveNoteRepository;
     private final BacklogItemRepository backlogItemRepository;
+    private final ProjectRepository projectRepository;
     private final TeamAccessGuard teamAccessGuard;
     private final AuditLogService auditLogService;
     private final CalendarService calendarService;
@@ -33,12 +37,14 @@ public class SprintService {
     public SprintService(SprintRepository sprintRepository,
                          RetrospectiveNoteRepository retrospectiveNoteRepository,
                          BacklogItemRepository backlogItemRepository,
+                         ProjectRepository projectRepository,
                          TeamAccessGuard teamAccessGuard,
                          AuditLogService auditLogService,
                          CalendarService calendarService) {
         this.sprintRepository = sprintRepository;
         this.retrospectiveNoteRepository = retrospectiveNoteRepository;
         this.backlogItemRepository = backlogItemRepository;
+        this.projectRepository = projectRepository;
         this.teamAccessGuard = teamAccessGuard;
         this.auditLogService = auditLogService;
         this.calendarService = calendarService;
@@ -263,9 +269,21 @@ public class SprintService {
     public List<RetroNoteResponse> listRetroNotes(UUID sprintId, UUID userId) {
         Sprint sprint = findSprintOrThrow(sprintId);
         teamAccessGuard.requireProjectMembership(sprint.getProject().getId(), userId);
-        return retrospectiveNoteRepository.findBySprintIdWithOwnerOrderByCreatedAtAsc(sprintId)
-                .stream()
-                .map(RetroNoteResponse::from)
+        List<RetrospectiveNote> notes = retrospectiveNoteRepository.findBySprintIdWithOwnerOrderByCreatedAtAsc(sprintId);
+        Set<UUID> itemIds = new HashSet<>();
+        for (RetrospectiveNote n : notes) {
+            if (n.getConvertedItemId() != null) {
+                itemIds.add(n.getConvertedItemId());
+            }
+        }
+        Map<UUID, String> keysById = new HashMap<>();
+        if (!itemIds.isEmpty()) {
+            for (BacklogItem bi : backlogItemRepository.findAllById(itemIds)) {
+                keysById.put(bi.getId(), bi.getItemKey());
+            }
+        }
+        return notes.stream()
+                .map(n -> RetroNoteResponse.from(n, n.getConvertedItemId() != null ? keysById.get(n.getConvertedItemId()) : null))
                 .toList();
     }
 
@@ -282,6 +300,69 @@ public class SprintService {
         note.setOwner(ctx.membership().getUser());
         note.setCreatedAt(Instant.now());
         return RetroNoteResponse.from(retrospectiveNoteRepository.save(note));
+    }
+
+    @Transactional
+    public RetroNoteResponse convertRetroNoteToItem(UUID sprintId, UUID noteId, UUID userId) {
+        Sprint sprint = findSprintOrThrow(sprintId);
+        TeamAccessGuard.ProjectContext ctx = teamAccessGuard.requireProjectRole(
+                sprint.getProject().getId(), userId, TeamRole.OWNER, TeamRole.PO, TeamRole.SM);
+        Project project = ctx.project();
+        User actor = ctx.membership().getUser();
+
+        RetrospectiveNote note = retrospectiveNoteRepository.findById(noteId)
+                .filter(n -> n.getSprint().getId().equals(sprintId))
+                .orElseThrow(() -> new BusinessException(
+                        HttpStatus.NOT_FOUND,
+                        "RESOURCE_NOT_FOUND",
+                        "Nota de retrospectiva no encontrada en este sprint.",
+                        "Recarga la página e inténtalo de nuevo."
+                ));
+
+        if (note.getCategory() != RetroCategory.ACTION_ITEM) {
+            throw new BusinessException(
+                    HttpStatus.BAD_REQUEST,
+                    "VALIDATION_ERROR",
+                    "Solo las notas de tipo ACTION_ITEM se pueden convertir en tareas.",
+                    "Añade una nota en la columna Acciones para convertirla en tarea."
+            );
+        }
+
+        if (note.getConvertedItemId() != null) {
+            String existingKey = backlogItemRepository.findById(note.getConvertedItemId())
+                    .map(BacklogItem::getItemKey)
+                    .orElse(null);
+            return RetroNoteResponse.from(note, existingKey);
+        }
+
+        int nextSeq = project.getItemSequence() + 1;
+        project.setItemSequence(nextSeq);
+        projectRepository.save(project);
+
+        String title = note.getContent().trim();
+        if (title.length() > 200) {
+            title = title.substring(0, 197) + "...";
+        }
+
+        Instant now = Instant.now();
+        BacklogItem item = new BacklogItem();
+        item.setProject(project);
+        item.setSprintId(null);
+        item.setItemKey(project.getProjectKey() + "-" + nextSeq);
+        item.setTitle(title);
+        item.setDescription("Creada automáticamente desde la retrospectiva del sprint **" + sprint.getName() + "**.\n\n> " + note.getContent());
+        item.setType(ItemType.TASK);
+        item.setStatus(ItemStatus.BACKLOG);
+        item.setPriority(Priority.MEDIUM);
+        item.setPosition(0);
+        item.setStatusChangedAt(now);
+        item = backlogItemRepository.saveAndFlush(item);
+
+        note.setConvertedItemId(item.getId());
+        note = retrospectiveNoteRepository.saveAndFlush(note);
+
+        auditLogService.log(project, item, null, actor, "status", null, ItemStatus.BACKLOG.name());
+        return RetroNoteResponse.from(note, item.getItemKey());
     }
 
     private Sprint findSprintOrThrow(UUID sprintId) {

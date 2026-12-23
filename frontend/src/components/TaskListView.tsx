@@ -52,7 +52,7 @@ export function TaskListView({
     <div className="overflow-x-auto rounded-lg border border-border-subtle bg-surface">
       <table className="w-full border-collapse text-left text-sm">
         <thead>
-          <tr className="border-b border-border-subtle bg-app text-xs font-medium text-text-secondary">
+          <tr className="sticky top-0 z-10 border-b border-border-subtle bg-app text-xs font-medium text-text-secondary">
             <th className="w-24 px-3 py-2.5">Clave</th>
             <th className="min-w-[240px] px-3 py-2.5">Título</th>
             <th className="w-40 px-3 py-2.5">Estado</th>
@@ -132,7 +132,7 @@ export function TaskListView({
                       }
                     }}
                     aria-label={`Estado de ${item.itemKey}`}
-                    className="w-full rounded-md border border-transparent bg-transparent px-1.5 py-1 text-xs font-medium text-text-primary outline-none transition-colors hover:border-border-subtle focus:border-accent focus:bg-app cursor-pointer"
+                    className="w-full rounded-md border border-transparent bg-transparent px-1.5 py-1 text-xs font-medium text-text-primary outline-none transition-colors hover:border-border-subtle hover:bg-app/80 focus:border-accent focus:bg-app cursor-pointer"
                   >
                     {statuses.map((st) => (
                       <option key={st} value={st}>
@@ -154,7 +154,7 @@ export function TaskListView({
                       }
                     }}
                     aria-label={`Responsable de ${item.itemKey}`}
-                    className="w-full rounded-md border border-transparent bg-transparent px-1.5 py-1 text-xs text-text-primary outline-none transition-colors hover:border-border-subtle focus:border-accent focus:bg-app cursor-pointer"
+                    className="w-full rounded-md border border-transparent bg-transparent px-1.5 py-1 text-xs text-text-primary outline-none transition-colors hover:border-border-subtle hover:bg-app/80 focus:border-accent focus:bg-app cursor-pointer"
                   >
                     <option value="">Sin asignar</option>
                     {members.map((member) => (
@@ -194,7 +194,7 @@ export function TaskListView({
                       void onInlineUpdate(item, { priority: e.target.value as Priority })
                     }
                     aria-label={`Prioridad de ${item.itemKey}`}
-                    className="w-full rounded-md border border-transparent bg-transparent px-1.5 py-1 text-xs text-text-primary outline-none transition-colors hover:border-border-subtle focus:border-accent focus:bg-app cursor-pointer"
+                    className="w-full rounded-md border border-transparent bg-transparent px-1.5 py-1 text-xs text-text-primary outline-none transition-colors hover:border-border-subtle hover:bg-app/80 focus:border-accent focus:bg-app cursor-pointer"
                   >
                     {PRIORITIES.map((p) => (
                       <option key={p} value={p}>

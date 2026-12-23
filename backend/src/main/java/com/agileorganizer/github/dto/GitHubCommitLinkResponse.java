@@ -21,6 +21,9 @@ public record GitHubCommitLinkResponse(
         String effectiveUrl,
         BigDecimal matchScore,
         CommitLinkStatus status,
+        Integer filesChanged,
+        Integer additions,
+        Integer deletions,
         Instant createdAt
 ) {
     public static GitHubCommitLinkResponse from(GitHubCommitLink link) {
@@ -38,6 +41,9 @@ public record GitHubCommitLinkResponse(
                 link.getEffectiveUrl(),
                 link.getMatchScore(),
                 link.getStatus(),
+                link.getFilesChanged(),
+                link.getAdditions(),
+                link.getDeletions(),
                 link.getCreatedAt()
         );
     }

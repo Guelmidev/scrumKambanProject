@@ -17,6 +17,8 @@ public record ProjectSummaryResponse(
         Integer wipInProgressLimit,
         Integer wipReviewLimit,
         Boolean simpleUseInReview,
+        String logoUrl,
+        String bannerUrl,
         Instant createdAt
 ) {
     public static ProjectSummaryResponse from(Project project) {
@@ -30,6 +32,8 @@ public record ProjectSummaryResponse(
                 project.getWipInProgressLimit(),
                 project.getWipReviewLimit(),
                 project.getSimpleUseInReview(),
+                project.getLogoUrl(),
+                project.getBannerUrl(),
                 project.getCreatedAt()
         );
     }

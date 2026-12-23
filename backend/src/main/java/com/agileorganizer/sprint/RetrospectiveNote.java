@@ -34,6 +34,9 @@ public class RetrospectiveNote {
     @JoinColumn(name = "owner_id", nullable = false)
     private User owner;
 
+    @Column(name = "converted_item_id")
+    private UUID convertedItemId;
+
     @Column(name = "created_at", nullable = false)
     private Instant createdAt;
 
@@ -85,6 +88,14 @@ public class RetrospectiveNote {
 
     public void setOwner(User owner) {
         this.owner = owner;
+    }
+
+    public UUID getConvertedItemId() {
+        return convertedItemId;
+    }
+
+    public void setConvertedItemId(UUID convertedItemId) {
+        this.convertedItemId = convertedItemId;
     }
 
     public Instant getCreatedAt() {

@@ -5,6 +5,7 @@ import com.agileorganizer.item.BacklogItem;
 import com.agileorganizer.item.ItemStatus;
 import com.agileorganizer.item.ItemType;
 import com.agileorganizer.item.Priority;
+import com.agileorganizer.media.dto.AttachmentResponse;
 
 import java.time.Instant;
 import java.util.List;
@@ -33,6 +34,7 @@ public record BacklogItemResponse(
         Instant createdAt,
         Instant startedAt,
         Instant completedAt,
+        Instant statusChangedAt,
         Integer version,
         long checklistTotal,
         long checklistCompleted,
@@ -40,14 +42,19 @@ public record BacklogItemResponse(
         List<CommentResponse> comments,
         String latestCommitUrl,
         boolean hasSuggestedCommits,
-        List<GitHubCommitLinkResponse> commitLinks
+        UUID latestSuggestedCommitLinkId,
+        List<GitHubCommitLinkResponse> commitLinks,
+        UUID coverAttachmentId,
+        String coverUrl,
+        long attachmentCount,
+        List<AttachmentResponse> attachments
 ) {
     public static BacklogItemResponse from(BacklogItem item,
                                            long checklistTotal,
                                            long checklistCompleted,
                                            List<ChecklistItemResponse> checklist,
                                            List<CommentResponse> comments) {
-        return from(item, checklistTotal, checklistCompleted, checklist, comments, null, false, List.of());
+        return from(item, checklistTotal, checklistCompleted, checklist, comments, null, false, null, List.of(), 0, List.of());
     }
 
     public static BacklogItemResponse from(BacklogItem item,
@@ -58,6 +65,25 @@ public record BacklogItemResponse(
                                            String latestCommitUrl,
                                            boolean hasSuggestedCommits,
                                            List<GitHubCommitLinkResponse> commitLinks) {
+        return from(item, checklistTotal, checklistCompleted, checklist, comments, latestCommitUrl, hasSuggestedCommits, null, commitLinks, 0, List.of());
+    }
+
+    public static BacklogItemResponse from(BacklogItem item,
+                                           long checklistTotal,
+                                           long checklistCompleted,
+                                           List<ChecklistItemResponse> checklist,
+                                           List<CommentResponse> comments,
+                                           String latestCommitUrl,
+                                           boolean hasSuggestedCommits,
+                                           UUID latestSuggestedCommitLinkId,
+                                           List<GitHubCommitLinkResponse> commitLinks,
+                                           long attachmentCount,
+                                           List<AttachmentResponse> attachments) {
+        UUID coverId = item.getCoverAttachmentId();
+        String coverUrl = coverId != null ? "/api/attachments/" + coverId + "/download" : null;
+        Instant statusChangedAt = item.getStatusChangedAt() != null
+                ? item.getStatusChangedAt()
+                : (item.getStartedAt() != null ? item.getStartedAt() : item.getCreatedAt());
         return new BacklogItemResponse(
                 item.getId(),
                 item.getProject().getId(),
@@ -81,6 +107,7 @@ public record BacklogItemResponse(
                 item.getCreatedAt(),
                 item.getStartedAt(),
                 item.getCompletedAt(),
+                statusChangedAt,
                 item.getVersion(),
                 checklistTotal,
                 checklistCompleted,
@@ -88,7 +115,12 @@ public record BacklogItemResponse(
                 comments,
                 latestCommitUrl,
                 hasSuggestedCommits,
-                commitLinks != null ? commitLinks : List.of()
+                latestSuggestedCommitLinkId,
+                commitLinks != null ? commitLinks : List.of(),
+                coverId,
+                coverUrl,
+                attachmentCount,
+                attachments != null ? attachments : List.of()
         );
     }
 }

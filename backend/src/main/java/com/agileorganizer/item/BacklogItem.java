@@ -92,6 +92,12 @@ public class BacklogItem {
     @Column(name = "completed_at")
     private Instant completedAt;
 
+    @Column(name = "status_changed_at")
+    private Instant statusChangedAt;
+
+    @Column(name = "cover_attachment_id")
+    private UUID coverAttachmentId;
+
     @Column(name = "deleted_at")
     private Instant deletedAt;
 
@@ -106,6 +112,9 @@ public class BacklogItem {
     void onCreate() {
         if (this.createdAt == null) {
             this.createdAt = Instant.now();
+        }
+        if (this.statusChangedAt == null) {
+            this.statusChangedAt = this.createdAt;
         }
         if (this.type == null) {
             this.type = ItemType.TASK;
@@ -296,6 +305,22 @@ public class BacklogItem {
 
     public void setCompletedAt(Instant completedAt) {
         this.completedAt = completedAt;
+    }
+
+    public Instant getStatusChangedAt() {
+        return statusChangedAt;
+    }
+
+    public void setStatusChangedAt(Instant statusChangedAt) {
+        this.statusChangedAt = statusChangedAt;
+    }
+
+    public UUID getCoverAttachmentId() {
+        return coverAttachmentId;
+    }
+
+    public void setCoverAttachmentId(UUID coverAttachmentId) {
+        this.coverAttachmentId = coverAttachmentId;
     }
 
     public Instant getDeletedAt() {

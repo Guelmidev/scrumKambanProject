@@ -60,4 +60,11 @@ public class SprintController {
         return ResponseEntity.status(HttpStatus.CREATED)
                 .body(sprintService.addRetroNote(sprintId, principal.id(), request));
     }
+
+    @PostMapping("/api/sprints/{sprintId}/retro/{noteId}/convert")
+    public RetroNoteResponse convertRetroNote(@PathVariable UUID sprintId,
+                                              @PathVariable UUID noteId,
+                                              @AuthenticationPrincipal AuthenticatedUser principal) {
+        return sprintService.convertRetroNoteToItem(sprintId, noteId, principal.id());
+    }
 }

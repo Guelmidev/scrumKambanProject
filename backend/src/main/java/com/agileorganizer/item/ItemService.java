@@ -7,6 +7,9 @@ import com.agileorganizer.github.GitHubCommitLink;
 import com.agileorganizer.github.GitHubCommitLinkRepository;
 import com.agileorganizer.github.dto.GitHubCommitLinkResponse;
 import com.agileorganizer.item.dto.*;
+import com.agileorganizer.media.ItemAttachment;
+import com.agileorganizer.media.ItemAttachmentRepository;
+import com.agileorganizer.media.dto.AttachmentResponse;
 import com.agileorganizer.notification.NotificationService;
 import com.agileorganizer.notification.NotificationType;
 import com.agileorganizer.project.ApprovalMode;
@@ -40,6 +43,7 @@ public class ItemService {
     private final ChecklistItemRepository checklistItemRepository;
     private final TaskCommentRepository taskCommentRepository;
     private final GitHubCommitLinkRepository commitLinkRepository;
+    private final ItemAttachmentRepository attachmentRepository;
     private final ProjectRepository projectRepository;
     private final SprintRepository sprintRepository;
     private final TeamMemberRepository teamMemberRepository;
@@ -51,6 +55,7 @@ public class ItemService {
                        ChecklistItemRepository checklistItemRepository,
                        TaskCommentRepository taskCommentRepository,
                        GitHubCommitLinkRepository commitLinkRepository,
+                       ItemAttachmentRepository attachmentRepository,
                        ProjectRepository projectRepository,
                        SprintRepository sprintRepository,
                        TeamMemberRepository teamMemberRepository,
@@ -61,6 +66,7 @@ public class ItemService {
         this.checklistItemRepository = checklistItemRepository;
         this.taskCommentRepository = taskCommentRepository;
         this.commitLinkRepository = commitLinkRepository;
+        this.attachmentRepository = attachmentRepository;
         this.projectRepository = projectRepository;
         this.sprintRepository = sprintRepository;
         this.teamMemberRepository = teamMemberRepository;
@@ -118,12 +124,17 @@ public class ItemService {
         for (GitHubCommitLink link : commitLinkRepository.findByItemIdInOrderByCreatedAtDesc(itemIds)) {
             linksByItem.computeIfAbsent(link.getItem().getId(), ignored -> new ArrayList<>()).add(link);
         }
+        Map<UUID, Long> attachmentCounts = new HashMap<>();
+        for (ItemAttachment att : attachmentRepository.findByItemIdInWithUploaderOrderByCreatedAtDesc(itemIds)) {
+            attachmentCounts.merge(att.getItem().getId(), 1L, Long::sum);
+        }
 
         return items.stream()
                 .map(item -> {
                     List<GitHubCommitLink> links = linksByItem.getOrDefault(item.getId(), List.of());
                     String latestCommitUrl = resolveLatestCommitUrl(links);
                     boolean hasSuggested = hasSuggestedCommit(links);
+                    UUID latestSuggestedId = resolveLatestSuggestedCommitLinkId(links);
                     List<GitHubCommitLinkResponse> linkDtos = links.stream()
                             .map(GitHubCommitLinkResponse::from)
                             .toList();
@@ -135,7 +146,10 @@ public class ItemService {
                             List.of(),
                             latestCommitUrl,
                             hasSuggested,
-                            linkDtos
+                            latestSuggestedId,
+                            linkDtos,
+                            attachmentCounts.getOrDefault(item.getId(), 0L),
+                            List.of()
                     );
                 })
                 .toList();
@@ -243,6 +257,7 @@ public class ItemService {
                 || request.scheduledStart() != null
                 || request.scheduledEnd() != null
                 || request.sprintId() != null
+                || Boolean.TRUE.equals(request.unassignSprint())
                 || request.position() != null;
 
         if (role == TeamRole.DEV && touchesRestrictedFields) {
@@ -318,7 +333,28 @@ public class ItemService {
             if (request.scheduledEnd() != null) {
                 item.setScheduledEnd(request.scheduledEnd());
             }
-            if (request.sprintId() != null && !Objects.equals(item.getSprintId(), request.sprintId())) {
+            if (Boolean.TRUE.equals(request.unassignSprint())) {
+                if (item.getSprintId() != null) {
+                    if (currentSprint != null && currentSprint.getStatus() == SprintStatus.ACTIVE) {
+                        throw new BusinessException(
+                                HttpStatus.CONFLICT,
+                                "CANNOT_UNASSIGN_ACTIVE_SPRINT",
+                                "No se puede desasignar una tarea directamente de un sprint ACTIVE desde aquí.",
+                                "Cierra el sprint con carry-over al Backlog."
+                        );
+                    }
+                    UUID oldSprint = item.getSprintId();
+                    ItemStatus oldStatus = item.getStatus();
+                    item.setSprintId(null);
+                    item.setAddedAfterSprintStart(false);
+                    if (oldStatus != ItemStatus.BACKLOG) {
+                        item.setStatus(ItemStatus.BACKLOG);
+                        item.setStatusChangedAt(Instant.now());
+                        auditLogService.log(item.getProject(), item, oldSprint, actor, "status", oldStatus.name(), ItemStatus.BACKLOG.name());
+                    }
+                    auditLogService.log(item.getProject(), item, oldSprint, actor, "sprintId", oldSprint.toString(), null);
+                }
+            } else if (request.sprintId() != null && !Objects.equals(item.getSprintId(), request.sprintId())) {
                 Sprint nextSprint = resolveProjectSprint(item.getProject().getId(), request.sprintId());
                 if (nextSprint.getStatus() == SprintStatus.CLOSED) {
                     throw sprintClosedImmutable();
@@ -444,6 +480,7 @@ public class ItemService {
         // 4. Apply transition & timestamps
         Instant now = Instant.now();
         item.setStatus(target);
+        item.setStatusChangedAt(now);
         if (target == ItemStatus.IN_PROGRESS) {
             if (from == ItemStatus.DONE) {
                 item.setCompletedAt(null);
@@ -765,8 +802,14 @@ public class ItemService {
         List<GitHubCommitLink> links = commitLinkRepository.findByItemIdOrderByCreatedAtDesc(item.getId());
         String latestCommitUrl = resolveLatestCommitUrl(links);
         boolean hasSuggested = hasSuggestedCommit(links);
+        UUID latestSuggestedId = resolveLatestSuggestedCommitLinkId(links);
         List<GitHubCommitLinkResponse> linkDtos = links.stream()
                 .map(GitHubCommitLinkResponse::from)
+                .toList();
+        List<AttachmentResponse> attachments = attachmentRepository
+                .findByItemIdWithUploaderOrderByCreatedAtDesc(item.getId())
+                .stream()
+                .map(AttachmentResponse::from)
                 .toList();
         return BacklogItemResponse.from(
                 item,
@@ -776,7 +819,10 @@ public class ItemService {
                 comments,
                 latestCommitUrl,
                 hasSuggested,
-                linkDtos
+                latestSuggestedId,
+                linkDtos,
+                attachments.size(),
+                attachments
         );
     }
 
@@ -799,5 +845,14 @@ public class ItemService {
             }
         }
         return false;
+    }
+
+    private UUID resolveLatestSuggestedCommitLinkId(List<GitHubCommitLink> links) {
+        for (GitHubCommitLink link : links) {
+            if (link.getStatus() == CommitLinkStatus.SUGGESTED) {
+                return link.getId();
+            }
+        }
+        return null;
     }
 }

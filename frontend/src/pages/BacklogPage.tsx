@@ -7,15 +7,16 @@ import {
   ListTodo,
   Loader2,
   Plus,
+  X,
 } from 'lucide-react';
 import { itemApi, sprintApi } from '../api/endpoints';
 import { useWorkspace } from '../context/WorkspaceContext';
 import { useToast } from '../components/ToastProvider';
+import { Avatar } from '../components/Avatar';
 import { TaskDetailDrawer } from '../components/TaskDetailDrawer';
 import {
   canManageItems,
   FIBONACCI_POINTS,
-  getInitials,
   isStoryPointsEnabled,
   METHODOLOGY_LABELS,
   PRIORITY_LABELS,
@@ -27,12 +28,13 @@ import type {
   BacklogItem,
   ItemStatus,
   ItemType,
+  Priority,
   Sprint,
 } from '../types/api';
 
 const TYPE_BADGE_CLASSES: Record<ItemType, string> = {
-  STORY: 'border-sky-200 bg-sky-50 text-sky-800 dark:border-sky-900/70 dark:bg-sky-950/40 dark:text-sky-300',
-  BUG: 'border-amber-200 bg-amber-50 text-amber-800 dark:border-amber-900/70 dark:bg-amber-950/40 dark:text-amber-300',
+  STORY: 'ao-badge-info',
+  BUG: 'ao-badge-warn',
   TASK: 'border-border-subtle bg-app text-text-secondary',
 };
 
@@ -51,6 +53,8 @@ export function BacklogPage() {
   const [newType, setNewType] = useState<ItemType>('TASK');
   const [newSprintId, setNewSprintId] = useState('');
   const [showQuickCreate, setShowQuickCreate] = useState(false);
+  const [selectedIds, setSelectedIds] = useState<string[]>([]);
+  const [bulkBusy, setBulkBusy] = useState(false);
 
   const isScrum = selectedProject?.methodology === 'SCRUM';
   const showPoints = selectedProject ? isStoryPointsEnabled(selectedProject.methodology) : false;
@@ -181,20 +185,48 @@ export function BacklogPage() {
   };
 
   const handleAssignSprint = async (item: BacklogItem, nextSprintId: string) => {
-    if (!nextSprintId) {
-      showError(new Error('Para devolver al backlog sin sprint, usa el cierre de sprint o edítalo desde Sprints.'));
-      return;
-    }
     try {
       const updated = await itemApi.updateItem(item.id, {
-        sprintId: nextSprintId,
+        ...(nextSprintId ? { sprintId: nextSprintId } : { unassignSprint: true }),
         version: item.version,
       });
       setItems((prev) => prev.map((it) => (it.id === updated.id ? updated : it)));
-      const sprintName = sprintById.get(nextSprintId)?.name ?? 'sprint';
-      showSuccess(`${updated.itemKey} asignada a ${sprintName}.`);
+      if (nextSprintId) {
+        const sprintName = sprintById.get(nextSprintId)?.name ?? 'sprint';
+        showSuccess(`${updated.itemKey} asignada a ${sprintName}.`);
+      } else {
+        showSuccess(`${updated.itemKey} devuelta al backlog.`);
+      }
     } catch (err) {
-      showError(err, 'No se pudo asignar el sprint.');
+      showError(err, 'No se pudo actualizar el sprint.');
+    }
+  };
+
+  const toggleSelect = (id: string) => {
+    setSelectedIds((prev) => (prev.includes(id) ? prev.filter((x) => x !== id) : [...prev, id]));
+  };
+
+  const allSelected = backlogItems.length > 0 && backlogItems.every((i) => selectedIds.includes(i.id));
+
+  const handleBulkUpdate = async (
+    patch: { sprintId?: string; unassignSprint?: boolean; priority?: Priority; assigneeId?: string },
+    label: string
+  ) => {
+    if (selectedIds.length === 0) return;
+    setBulkBusy(true);
+    try {
+      const targets = backlogItems.filter((it) => selectedIds.includes(it.id));
+      const updatedList = await Promise.all(
+        targets.map((it) => itemApi.updateItem(it.id, { ...patch, version: it.version }))
+      );
+      const byId = new Map(updatedList.map((u) => [u.id, u]));
+      setItems((prev) => prev.map((it) => byId.get(it.id) ?? it));
+      setSelectedIds([]);
+      showSuccess(`${updatedList.length} tareas actualizadas (${label}).`);
+    } catch (err) {
+      showError(err, 'No se pudieron actualizar las tareas seleccionadas.');
+    } finally {
+      setBulkBusy(false);
     }
   };
 
@@ -461,6 +493,19 @@ export function BacklogPage() {
           <table className="w-full min-w-[760px] border-collapse text-left text-xs">
             <thead>
               <tr className="border-b border-border-subtle bg-app/70 text-[11px] font-semibold uppercase tracking-wide text-text-secondary">
+                {canEdit && (
+                  <th className="w-10 px-3 py-2.5">
+                    <input
+                      type="checkbox"
+                      checked={allSelected}
+                      onChange={() =>
+                        setSelectedIds(allSelected ? [] : backlogItems.map((i) => i.id))
+                      }
+                      aria-label="Seleccionar todas"
+                      className="h-3.5 w-3.5 accent-accent cursor-pointer"
+                    />
+                  </th>
+                )}
                 {canEdit && <th className="w-16 px-3 py-2.5">Orden</th>}
                 <th className="w-24 px-3 py-2.5">Clave</th>
                 <th className="px-3 py-2.5">Título</th>
@@ -475,6 +520,17 @@ export function BacklogPage() {
             <tbody className="divide-y divide-border-subtle">
               {backlogItems.map((item, idx) => (
                 <tr key={item.id} className="transition-colors hover:bg-app/50">
+                  {canEdit && (
+                    <td className="px-3 py-2">
+                      <input
+                        type="checkbox"
+                        checked={selectedIds.includes(item.id)}
+                        onChange={() => toggleSelect(item.id)}
+                        aria-label={`Seleccionar ${item.itemKey}`}
+                        className="h-3.5 w-3.5 accent-accent cursor-pointer"
+                      />
+                    </td>
+                  )}
                   {canEdit && (
                     <td className="px-3 py-2">
                       <div className="flex items-center gap-0.5">
@@ -577,9 +633,7 @@ export function BacklogPage() {
                   <td className="px-3 py-2">
                     {item.assigneeName ? (
                       <div className="flex items-center gap-1.5">
-                        <span className="inline-flex h-5 w-5 shrink-0 items-center justify-center rounded-full bg-accent/15 text-[10px] font-semibold text-accent">
-                          {getInitials(item.assigneeName)}
-                        </span>
+                        <Avatar name={item.assigneeName} size="xs" />
                         <span className="truncate text-text-secondary">{item.assigneeName}</span>
                       </div>
                     ) : (
@@ -592,6 +646,86 @@ export function BacklogPage() {
           </table>
         )}
       </div>
+
+      {/* Barra flotante de acciones masivas */}
+      {canEdit && selectedIds.length > 0 && (
+        <div className="ao-popover fixed bottom-5 left-1/2 z-30 flex -translate-x-1/2 flex-wrap items-center gap-2 rounded-lg border border-border-subtle bg-surface-elevated px-4 py-2.5 text-xs ring-1 ring-black/5 dark:ring-white/5">
+          <span className="font-semibold text-text-primary tabular-nums">
+            {selectedIds.length} seleccionada{selectedIds.length === 1 ? '' : 's'}
+          </span>
+          <span className="h-4 w-px bg-border-subtle" />
+          <select
+            disabled={bulkBusy}
+            defaultValue=""
+            onChange={(e) => {
+              const v = e.target.value;
+              e.target.value = '';
+              if (!v) return;
+              if (v === '__BACKLOG__') {
+                void handleBulkUpdate({ unassignSprint: true }, 'Backlog');
+              } else {
+                void handleBulkUpdate({ sprintId: v }, 'Sprint');
+              }
+            }}
+            aria-label="Mover seleccionadas a sprint"
+            className="rounded border border-border-subtle bg-app px-2 py-1 text-xs text-text-primary outline-none"
+          >
+            <option value="">Mover a…</option>
+            <option value="__BACKLOG__">Backlog (sin sprint)</option>
+            {assignableSprints.map((s) => (
+              <option key={s.id} value={s.id}>
+                {s.name}
+              </option>
+            ))}
+          </select>
+          <select
+            disabled={bulkBusy}
+            defaultValue=""
+            onChange={(e) => {
+              const v = e.target.value as Priority | '';
+              e.target.value = '';
+              if (!v) return;
+              void handleBulkUpdate({ priority: v }, PRIORITY_LABELS[v]);
+            }}
+            aria-label="Cambiar prioridad en lote"
+            className="rounded border border-border-subtle bg-app px-2 py-1 text-xs text-text-primary outline-none"
+          >
+            <option value="">Prioridad…</option>
+            {(['LOW', 'MEDIUM', 'HIGH', 'CRITICAL'] as Priority[]).map((p) => (
+              <option key={p} value={p}>
+                {PRIORITY_LABELS[p]}
+              </option>
+            ))}
+          </select>
+          <select
+            disabled={bulkBusy}
+            defaultValue=""
+            onChange={(e) => {
+              const v = e.target.value;
+              e.target.value = '';
+              if (!v) return;
+              void handleBulkUpdate({ assigneeId: v }, 'Responsable');
+            }}
+            aria-label="Asignar responsable en lote"
+            className="rounded border border-border-subtle bg-app px-2 py-1 text-xs text-text-primary outline-none"
+          >
+            <option value="">Asignar a…</option>
+            {members.map((m) => (
+              <option key={m.userId} value={m.userId}>
+                {m.name}
+              </option>
+            ))}
+          </select>
+          <button
+            type="button"
+            onClick={() => setSelectedIds([])}
+            className="ml-1 inline-flex items-center rounded p-1 text-text-secondary hover:bg-app hover:text-text-primary cursor-pointer"
+            title="Deseleccionar"
+          >
+            <X className="h-3.5 w-3.5" />
+          </button>
+        </div>
+      )}
 
       <TaskDetailDrawer
         itemId={activeItemId}

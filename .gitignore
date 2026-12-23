@@ -6,6 +6,8 @@
 # Backend (Maven / Java)
 backend/target/
 target/
+backend/uploads/
+uploads/
 *.class
 *.jar
 *.war

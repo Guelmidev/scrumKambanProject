@@ -1,11 +1,13 @@
 import { useEffect, useMemo, useState, type ComponentType } from 'react';
 import { Link } from 'react-router-dom';
 import {
+  AlertOctagon,
   BarChart3,
   Calendar,
   Clock,
   Eye,
   FolderPlus,
+  GitCommitHorizontal,
   IterationCcw,
   KanbanSquare,
   KeyRound,
@@ -106,6 +108,16 @@ export function HomePage() {
     [items]
   );
 
+  const blockedItems = useMemo(
+    () => items.filter((item) => item.isBlocked && item.status !== 'DONE'),
+    [items]
+  );
+
+  const suggestedCommitItems = useMemo(
+    () => items.filter((item) => item.hasSuggestedCommits),
+    [items]
+  );
+
   const backlogCount = useMemo(
     () => items.filter((item) => item.status === 'BACKLOG').length,
     [items]
@@ -135,9 +147,18 @@ export function HomePage() {
 
   if (loadingTeams) {
     return (
-      <div className="flex flex-1 items-center justify-center p-10 text-sm text-text-secondary">
-        <Loader2 className="mr-2 h-4 w-4 animate-spin text-accent" />
-        Cargando espacio de trabajo…
+      <div className="mx-auto w-full max-w-6xl px-6 py-8 space-y-8 animate-pulse">
+        <div className="h-10 w-64 rounded-md bg-border-subtle/70" />
+        <div className="grid grid-cols-1 gap-4 md:grid-cols-3">
+          {[0, 1, 2].map((i) => (
+            <div key={i} className="h-28 rounded-lg border border-border-subtle bg-surface p-4" />
+          ))}
+        </div>
+        <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-4">
+          {[0, 1, 2, 3].map((i) => (
+            <div key={i} className="h-32 rounded-lg border border-border-subtle bg-surface p-5" />
+          ))}
+        </div>
       </div>
     );
   }
@@ -198,10 +219,10 @@ export function HomePage() {
 
   const visibleModules = getVisibleModules(selectedProject.methodology);
 
-  const getModuleBadge = (key: AppModuleKey): string | null => {
+  const getModuleBadge = (key: AppModuleKey): { text: string; tone: 'accent' | 'neutral' } | null => {
     if (key === 'board') {
-      if (pendingReviews.length > 0) return `${pendingReviews.length} en revisión`;
-      if (activeBoardCount > 0) return `${activeBoardCount} activas`;
+      if (pendingReviews.length > 0) return { text: `${pendingReviews.length} en revisión`, tone: 'accent' };
+      if (activeBoardCount > 0) return { text: `${activeBoardCount} activas`, tone: 'neutral' };
       return null;
     }
     if (key === 'calendar') {
@@ -210,22 +231,23 @@ export function HomePage() {
           nextTodayEvent.title.length > 14
             ? `${nextTodayEvent.title.slice(0, 14)}…`
             : nextTodayEvent.title;
-        return `${shortTitle} ${formatLocalTime(nextTodayEvent.startAt)}`;
+        return { text: `${shortTitle} ${formatLocalTime(nextTodayEvent.startAt)}`, tone: 'accent' };
       }
       return null;
     }
-    if (key === 'backlog' && backlogCount > 0) return `${backlogCount} en backlog`;
+    if (key === 'backlog' && backlogCount > 0) return { text: `${backlogCount} en backlog`, tone: 'neutral' };
     if (key === 'sprints') {
       if (activeSprint) {
-        return activeSprint.name.length > 18
-          ? `${activeSprint.name.slice(0, 18)}…`
-          : activeSprint.name;
+        return {
+          text: activeSprint.name.length > 18 ? `${activeSprint.name.slice(0, 18)}…` : activeSprint.name,
+          tone: 'accent',
+        };
       }
-      if (plannedSprintsCount > 0) return `${plannedSprintsCount} planificados`;
+      if (plannedSprintsCount > 0) return { text: `${plannedSprintsCount} planificados`, tone: 'neutral' };
       return null;
     }
-    if (key === 'team' && selectedTeam) return `${selectedTeam.members.length} miembros`;
-    if (key === 'settings') return METHODOLOGY_LABELS[selectedProject.methodology];
+    if (key === 'team' && selectedTeam) return { text: `${selectedTeam.members.length} miembros`, tone: 'neutral' };
+    if (key === 'settings') return { text: METHODOLOGY_LABELS[selectedProject.methodology], tone: 'neutral' };
     return null;
   };
 
@@ -246,10 +268,30 @@ export function HomePage() {
 
       {/* Tira superior "Mi Hoy" */}
       <section aria-labelledby="mi-hoy-heading" className="space-y-3">
-        <div className="flex items-center justify-between">
-          <h2 id="mi-hoy-heading" className="text-sm font-semibold tracking-tight text-text-primary">
-            Mi Hoy
-          </h2>
+        <div className="flex items-center justify-between gap-2 flex-wrap">
+          <div className="flex items-center gap-2.5 flex-wrap">
+            <h2 id="mi-hoy-heading" className="text-sm font-semibold tracking-tight text-text-primary">
+              Mi Hoy
+            </h2>
+            {blockedItems.length > 0 && (
+              <Link
+                to="/board"
+                className="ao-badge-danger inline-flex items-center gap-1 rounded border px-2 py-0.5 text-[11px] font-medium tabular-nums"
+              >
+                <AlertOctagon className="h-3 w-3" />
+                {blockedItems.length} bloqueada{blockedItems.length === 1 ? '' : 's'}
+              </Link>
+            )}
+            {suggestedCommitItems.length > 0 && (
+              <Link
+                to="/board?filter=commits"
+                className="ao-badge-warn inline-flex items-center gap-1 rounded border px-2 py-0.5 text-[11px] font-medium tabular-nums"
+              >
+                <GitCommitHorizontal className="h-3 w-3" />
+                {suggestedCommitItems.length} commit{suggestedCommitItems.length === 1 ? '' : 's'} por confirmar
+              </Link>
+            )}
+          </div>
           {loadingItems && (
             <span className="inline-flex items-center gap-1.5 text-xs text-text-secondary">
               <Loader2 className="h-3 w-3 animate-spin" />
@@ -286,6 +328,11 @@ export function HomePage() {
                     <span className="truncate font-medium text-text-primary">{item.title}</span>
                   </Link>
                 ))
+              )}
+              {myInProgress.length > 3 && (
+                <Link to="/board" className="mt-1 inline-block px-2 text-[11px] font-medium text-accent hover:underline">
+                  Ver todas ({myInProgress.length}) →
+                </Link>
               )}
             </div>
           </div>
@@ -349,6 +396,11 @@ export function HomePage() {
                   </Link>
                 ))
               )}
+              {pendingReviews.length > 3 && (
+                <Link to="/board" className="mt-1 inline-block px-2 text-[11px] font-medium text-accent hover:underline">
+                  Ver todas ({pendingReviews.length}) →
+                </Link>
+              )}
             </div>
           </div>
         </div>
@@ -376,8 +428,14 @@ export function HomePage() {
                     <Icon className="h-5 w-5" />
                   </div>
                   {badge && (
-                    <span className="max-w-[140px] truncate rounded-md border border-border-subtle bg-app px-2 py-0.5 text-[11px] font-medium text-text-secondary">
-                      {badge}
+                    <span
+                      className={`max-w-[140px] truncate rounded-md border px-2 py-0.5 text-[11px] font-medium ${
+                        badge.tone === 'accent'
+                          ? 'border-accent/40 bg-accent/10 text-accent'
+                          : 'border-border-subtle bg-app text-text-secondary'
+                      }`}
+                    >
+                      {badge.text}
                     </span>
                   )}
                 </div>

@@ -50,6 +50,12 @@ public class Project {
     @Column(name = "github_webhook_secret", length = 255)
     private String githubWebhookSecret;
 
+    @Column(name = "logo_url", columnDefinition = "TEXT")
+    private String logoUrl;
+
+    @Column(name = "banner_url", columnDefinition = "TEXT")
+    private String bannerUrl;
+
     @Column(name = "item_sequence", nullable = false)
     private Integer itemSequence = 0;
 
@@ -181,6 +187,22 @@ public class Project {
 
     public void setGithubWebhookSecret(String githubWebhookSecret) {
         this.githubWebhookSecret = githubWebhookSecret;
+    }
+
+    public String getLogoUrl() {
+        return logoUrl;
+    }
+
+    public void setLogoUrl(String logoUrl) {
+        this.logoUrl = logoUrl;
+    }
+
+    public String getBannerUrl() {
+        return bannerUrl;
+    }
+
+    public void setBannerUrl(String bannerUrl) {
+        this.bannerUrl = bannerUrl;
     }
 
     public Integer getItemSequence() {

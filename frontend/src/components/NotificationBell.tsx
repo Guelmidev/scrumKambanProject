@@ -123,8 +123,8 @@ export function NotificationBell() {
       </button>
 
       {open && (
-        <div className="absolute right-0 mt-1.5 w-80 overflow-hidden rounded-lg border border-border-subtle bg-surface sm:w-96">
-          <div className="flex items-center justify-between border-b border-border-subtle px-4 py-2.5">
+        <div className="ao-popover absolute right-0 mt-1.5 w-80 overflow-hidden rounded-lg border border-border-subtle bg-surface-elevated ring-1 ring-black/5 dark:ring-white/5 sm:w-96">
+          <div className="flex items-center justify-between border-b border-border-subtle bg-app/60 px-4 py-2.5">
             <span className="text-xs font-semibold text-text-primary">
               Notificaciones {unreadCount > 0 ? `(${unreadCount})` : ''}
             </span>
@@ -147,8 +147,9 @@ export function NotificationBell() {
                 Cargando notificaciones…
               </div>
             ) : items.length === 0 ? (
-              <div className="p-6 text-center text-xs text-text-secondary">
-                No tienes notificaciones por ahora.
+              <div className="flex flex-col items-center gap-2 p-6 text-center text-xs text-text-secondary">
+                <Bell className="h-6 w-6 text-text-secondary/40" />
+                <p>No tienes notificaciones por ahora.</p>
               </div>
             ) : (
               items.map((notif) => (

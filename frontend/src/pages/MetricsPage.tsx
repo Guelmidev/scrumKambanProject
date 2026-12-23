@@ -1,10 +1,14 @@
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
+import { toPng } from 'html-to-image';
 import {
   BarChart3,
   CheckCircle2,
+  ClipboardCopy,
   Clock,
+  Download,
   Loader2,
+  Printer,
   TrendingUp,
 } from 'lucide-react';
 import {
@@ -39,7 +43,9 @@ import type {
 export function MetricsPage() {
   const { selectedTeam, selectedProject, loadingProject, openModal } = useWorkspace();
   const { isDark } = useTheme();
-  const { showError } = useToast();
+  const { showError, showSuccess } = useToast();
+  const exportRef = useRef<HTMLDivElement>(null);
+  const [exportingPng, setExportingPng] = useState(false);
 
   const [loading, setLoading] = useState(false);
   const [sprints, setSprints] = useState<Sprint[]>([]);
@@ -171,11 +177,61 @@ export function MetricsPage() {
     color: isDark ? '#F4F4F5' : '#18181B',
   };
 
+  const handleExportPng = async () => {
+    if (!exportRef.current || !selectedProject) return;
+    setExportingPng(true);
+    try {
+      const dataUrl = await toPng(exportRef.current, {
+        cacheBust: true,
+        backgroundColor: isDark ? '#0F0F11' : '#FAFAFA',
+      });
+      const link = document.createElement('a');
+      link.download = `metricas-${selectedProject.projectKey.toLowerCase()}.png`;
+      link.href = dataUrl;
+      link.click();
+      showSuccess('Imagen PNG exportada.');
+    } catch (err) {
+      showError(err, 'No se pudo exportar la imagen PNG.');
+    } finally {
+      setExportingPng(false);
+    }
+  };
+
+  const handleCopySummary = async () => {
+    if (!selectedProject) return;
+    let text = `## Métricas — ${selectedProject.name} (${METHODOLOGY_LABELS[selectedProject.methodology]})\n`;
+    if (selectedProject.methodology === 'SCRUM' && sprintMetrics) {
+      const sp = sprints.find((s) => s.id === selectedSprintId);
+      text += `\n- **Sprint:** ${sp?.name ?? selectedSprintId}`;
+      text += `\n- **Comprometidos:** ${sprintMetrics.initialCommittedPoints} pts`;
+      text += `\n- **Velocidad:** ${sprintMetrics.velocity} pts (media ${sprintMetrics.averageVelocity.toFixed(1)} pts/sprint)`;
+      text += `\n- **Scope Creep:** ${sprintMetrics.scopeCreepPercent.toFixed(1)}%`;
+    } else if (selectedProject.methodology === 'KANBAN' && flowMetrics) {
+      text += `\n- **Lead Time medio:** ${flowMetrics.leadTimeHours.toFixed(1)} h`;
+      text += `\n- **Cycle Time medio:** ${flowMetrics.cycleTimeHours.toFixed(1)} h`;
+      text += `\n- **Completadas:** ${flowMetrics.completedCount}`;
+    } else {
+      text += `\n- **Completadas:** ${simpleStats.completed} / ${simpleStats.total} (${simpleStats.pct}%)`;
+      text += `\n- **Pendientes:** ${simpleStats.pending}`;
+    }
+    try {
+      await navigator.clipboard.writeText(text);
+      showSuccess('Resumen de métricas copiado.');
+    } catch {
+      showError(new Error('No se pudo copiar al portapapeles.'));
+    }
+  };
+
   if (loadingProject) {
     return (
-      <div className="flex flex-1 items-center justify-center p-10 text-sm text-text-secondary">
-        <Loader2 className="mr-2 h-4 w-4 animate-spin text-accent" />
-        Cargando proyecto…
+      <div className="mx-auto w-full max-w-6xl px-5 py-6 space-y-6 animate-pulse">
+        <div className="h-10 w-56 rounded-md bg-border-subtle/70" />
+        <div className="grid grid-cols-1 gap-4 sm:grid-cols-4">
+          {[0, 1, 2, 3].map((i) => (
+            <div key={i} className="h-24 rounded-lg border border-border-subtle bg-surface" />
+          ))}
+        </div>
+        <div className="h-72 rounded-lg border border-border-subtle bg-surface" />
       </div>
     );
   }
@@ -228,26 +284,58 @@ export function MetricsPage() {
           </p>
         </div>
 
-        {selectedProject.methodology === 'SCRUM' && sprints.length > 0 && (
-          <select
-            value={selectedSprintId}
-            onChange={(e) => setSelectedSprintId(e.target.value)}
-            aria-label="Seleccionar sprint"
-            className="rounded-md border border-border-subtle bg-surface px-3 py-2 text-xs text-text-primary outline-none focus:border-accent cursor-pointer"
+        <div className="no-print flex flex-wrap items-center gap-2">
+          {selectedProject.methodology === 'SCRUM' && sprints.length > 0 && (
+            <select
+              value={selectedSprintId}
+              onChange={(e) => setSelectedSprintId(e.target.value)}
+              aria-label="Seleccionar sprint"
+              className="rounded-md border border-border-subtle bg-surface px-3 py-2 text-xs text-text-primary outline-none focus:border-accent cursor-pointer"
+            >
+              {sprints.map((s) => (
+                <option key={s.id} value={s.id}>
+                  {s.name} ({SPRINT_STATUS_LABELS[s.status]})
+                </option>
+              ))}
+            </select>
+          )}
+          <button
+            type="button"
+            onClick={() => void handleCopySummary()}
+            className="inline-flex items-center gap-1.5 rounded-md border border-border-subtle bg-surface px-3 py-2 text-xs font-medium text-text-primary hover:border-accent cursor-pointer"
           >
-            {sprints.map((s) => (
-              <option key={s.id} value={s.id}>
-                {s.name} ({SPRINT_STATUS_LABELS[s.status]})
-              </option>
-            ))}
-          </select>
-        )}
+            <ClipboardCopy className="h-3.5 w-3.5" />
+            Copiar resumen
+          </button>
+          <button
+            type="button"
+            disabled={exportingPng}
+            onClick={() => void handleExportPng()}
+            className="inline-flex items-center gap-1.5 rounded-md border border-border-subtle bg-surface px-3 py-2 text-xs font-medium text-text-primary hover:border-accent disabled:opacity-50 cursor-pointer"
+          >
+            {exportingPng ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Download className="h-3.5 w-3.5" />}
+            Exportar PNG
+          </button>
+          <button
+            type="button"
+            onClick={() => window.print()}
+            className="inline-flex items-center gap-1.5 rounded-md border border-border-subtle bg-surface px-3 py-2 text-xs font-medium text-text-primary hover:border-accent cursor-pointer"
+          >
+            <Printer className="h-3.5 w-3.5" />
+            PDF / Imprimir
+          </button>
+        </div>
       </div>
 
+      <div ref={exportRef} className="space-y-6">
       {loading ? (
-        <div className="flex items-center justify-center rounded-lg border border-border-subtle bg-surface p-12 text-sm text-text-secondary">
-          <Loader2 className="mr-2 h-4 w-4 animate-spin text-accent" />
-          Calculando métricas…
+        <div className="space-y-4 animate-pulse">
+          <div className="grid grid-cols-1 gap-4 sm:grid-cols-3 lg:grid-cols-4">
+            {[0, 1, 2, 3].map((i) => (
+              <div key={i} className="h-24 rounded-lg border border-border-subtle bg-surface" />
+            ))}
+          </div>
+          <div className="h-72 rounded-lg border border-border-subtle bg-surface" />
         </div>
       ) : selectedProject.methodology === 'SCRUM' ? (
         sprints.length === 0 ? (
@@ -496,6 +584,7 @@ export function MetricsPage() {
           </div>
         </div>
       )}
+      </div>
     </div>
   );
 }

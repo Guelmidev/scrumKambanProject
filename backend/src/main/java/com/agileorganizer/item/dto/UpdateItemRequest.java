@@ -24,6 +24,7 @@ public record UpdateItemRequest(
         Instant scheduledStart,
         Instant scheduledEnd,
         UUID sprintId,
+        Boolean unassignSprint,
         Integer position,
         Integer version
 ) {

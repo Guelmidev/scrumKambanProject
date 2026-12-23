@@ -15,6 +15,8 @@ interface KanbanBoardProps {
   onQuickCreate: (title: string, status: ItemStatus) => Promise<void>;
   onTransition: (item: BacklogItem, targetStatus: ItemStatus) => Promise<void>;
   onOpenItem: (itemId: string) => void;
+  onConfirmCommit?: (item: BacklogItem, linkId: string) => Promise<void>;
+  onDismissCommit?: (item: BacklogItem, linkId: string) => Promise<void>;
 }
 
 export function KanbanBoard({
@@ -23,6 +25,8 @@ export function KanbanBoard({
   onQuickCreate,
   onTransition,
   onOpenItem,
+  onConfirmCommit,
+  onDismissCommit,
 }: KanbanBoardProps) {
   const columns = getBoardColumns(project.methodology, project.simpleUseInReview);
   const showStoryPoints = isStoryPointsEnabled(project.methodology);
@@ -66,7 +70,10 @@ export function KanbanBoard({
                 setDragOverColumn(status);
               }
             }}
-            onDragLeave={() => {
+            onDragLeave={(e) => {
+              if (e.currentTarget.contains(e.relatedTarget as Node)) {
+                return;
+              }
               if (dragOverColumn === status) {
                 setDragOverColumn(null);
               }
@@ -81,8 +88,10 @@ export function KanbanBoard({
               if (!source || source.status === status) return;
               void onTransition(source, status);
             }}
-            className={`flex min-w-[280px] flex-1 flex-col rounded-lg border bg-app/70 p-3 transition-colors ${
-              isOver ? 'border-accent bg-accent/5' : 'border-border-subtle'
+            className={`flex min-w-[280px] flex-1 flex-col rounded-lg border bg-app/70 p-3 transition-all duration-150 ${
+              isOver
+                ? 'border-accent/80 bg-accent/5 ring-2 ring-accent/20'
+                : 'border-border-subtle'
             }`}
           >
             <div className="mb-3 flex items-center justify-between gap-2 px-0.5">
@@ -171,7 +180,10 @@ export function KanbanBoard({
                     key={item.id}
                     item={item}
                     showStoryPoints={showStoryPoints}
+                    isDragging={draggingItem?.id === item.id}
                     onOpen={onOpenItem}
+                    onConfirmCommit={onConfirmCommit}
+                    onDismissCommit={onDismissCommit}
                     onDragStart={setDraggingItem}
                     onDragEnd={() => {
                       setDraggingItem(null);

@@ -176,6 +176,35 @@ public class CommitMatcherService {
     private record CandidateScore(BacklogItem item, double score, int keywordMatches) {
     }
 
+    public List<ScoredCandidate> scoreCandidates(String commitMessage, List<BacklogItem> items) {
+        Set<String> commitTokens = normalize(commitMessage);
+        if (commitTokens.isEmpty() || items == null || items.isEmpty()) {
+            return List.of();
+        }
+        List<ScoredCandidate> scored = new ArrayList<>();
+        for (BacklogItem item : items) {
+            Set<String> titleTokens = normalize(item.getTitle());
+            Set<String> keywordTokens = new LinkedHashSet<>();
+            if (item.getKeywords() != null) {
+                for (String kw : item.getKeywords()) {
+                    keywordTokens.addAll(normalize(kw));
+                }
+            }
+            int keywordMatches = intersectionSize(commitTokens, keywordTokens);
+            double score = computeScore(commitTokens, titleTokens, keywordTokens);
+            scored.add(new ScoredCandidate(item, toScore(score), keywordMatches, score));
+        }
+        scored.sort(Comparator
+                .comparingDouble(ScoredCandidate::rawScore).reversed()
+                .thenComparing(Comparator.comparingInt(ScoredCandidate::keywordMatches).reversed())
+                .thenComparingInt(c -> statusPriority(c.item().getStatus()))
+                .thenComparing(c -> c.item().getItemKey() != null ? c.item().getItemKey() : ""));
+        return scored;
+    }
+
+    public record ScoredCandidate(BacklogItem item, BigDecimal score, int keywordMatches, double rawScore) {
+    }
+
     public record MatchResult(
             BacklogItem matchedItem,
             BigDecimal matchScore,

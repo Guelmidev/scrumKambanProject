@@ -1,11 +1,15 @@
 package com.agileorganizer.github;
 
+import com.agileorganizer.github.dto.GitHubDryRunRequest;
+import com.agileorganizer.github.dto.GitHubDryRunResponse;
 import com.agileorganizer.item.dto.BacklogItemResponse;
 import com.agileorganizer.security.AuthenticatedUser;
+import jakarta.validation.Valid;
 import org.springframework.http.ResponseEntity;
 import org.springframework.security.core.annotation.AuthenticationPrincipal;
 import org.springframework.web.bind.annotation.*;
 
+import java.util.List;
 import java.util.Map;
 import java.util.UUID;
 
@@ -35,5 +39,28 @@ public class GitHubWebhookController {
             @PathVariable UUID linkId,
             @AuthenticationPrincipal AuthenticatedUser principal) {
         return webhookService.confirmCommitLink(id, linkId, principal.id());
+    }
+
+    @PostMapping("/api/items/{id}/commits/{linkId}/dismiss")
+    public BacklogItemResponse dismissCommitLink(
+            @PathVariable UUID id,
+            @PathVariable UUID linkId,
+            @AuthenticationPrincipal AuthenticatedUser principal) {
+        return webhookService.dismissCommitLink(id, linkId, principal.id());
+    }
+
+    @GetMapping("/api/projects/{projectId}/github/deliveries")
+    public List<Map<String, Object>> listRecentDeliveries(
+            @PathVariable UUID projectId,
+            @AuthenticationPrincipal AuthenticatedUser principal) {
+        return webhookService.listRecentDeliveries(projectId, principal.id());
+    }
+
+    @PostMapping("/api/projects/{projectId}/github/dry-run")
+    public GitHubDryRunResponse dryRunMatch(
+            @PathVariable UUID projectId,
+            @Valid @RequestBody GitHubDryRunRequest request,
+            @AuthenticationPrincipal AuthenticatedUser principal) {
+        return webhookService.dryRunMatch(projectId, principal.id(), request);
     }
 }

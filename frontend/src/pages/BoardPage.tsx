@@ -2,6 +2,8 @@ import { useCallback, useEffect, useMemo, useState } from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
 import {
   AlertOctagon,
+  GitCommitHorizontal,
+  Hash,
   KanbanSquare,
   List,
   Loader2,
@@ -34,6 +36,13 @@ export function BoardPage() {
   const [loading, setLoading] = useState(false);
   const [onlyMine, setOnlyMine] = useState(false);
   const [onlyBlocked, setOnlyBlocked] = useState(false);
+  const [onlySuggestedCommits, setOnlySuggestedCommits] = useState(
+    () => searchParams.get('filter') === 'commits'
+  );
+  const [onlyUnestimated, setOnlyUnestimated] = useState(false);
+  const [assigneeFilter, setAssigneeFilter] = useState<string>(
+    () => searchParams.get('assigneeId') ?? ''
+  );
   const [statusFilter, setStatusFilter] = useState<ItemStatus | 'ALL'>('ALL');
   const [activeItemId, setActiveItemId] = useState<string | null>(() => searchParams.get('item'));
 
@@ -41,6 +50,13 @@ export function BoardPage() {
     const paramItem = searchParams.get('item');
     if (paramItem) {
       setActiveItemId(paramItem);
+    }
+    const paramAssignee = searchParams.get('assigneeId');
+    if (paramAssignee !== null) {
+      setAssigneeFilter(paramAssignee);
+    }
+    if (searchParams.get('filter') === 'commits') {
+      setOnlySuggestedCommits(true);
     }
   }, [searchParams]);
 
@@ -179,11 +195,40 @@ export function BoardPage() {
     [showError, showUndo]
   );
 
+  const handleConfirmCommit = useCallback(
+    async (item: BacklogItem, linkId: string) => {
+      try {
+        const updated = await itemApi.confirmCommitLink(item.id, linkId);
+        setItems((prev) => prev.map((it) => (it.id === updated.id ? updated : it)));
+        showSuccess(`Commit confirmado en ${item.itemKey}.`);
+      } catch (err) {
+        showError(err, 'No se pudo confirmar el commit.');
+      }
+    },
+    [showError, showSuccess]
+  );
+
+  const handleDismissCommit = useCallback(
+    async (item: BacklogItem, linkId: string) => {
+      try {
+        const updated = await itemApi.dismissCommitLink(item.id, linkId);
+        setItems((prev) => prev.map((it) => (it.id === updated.id ? updated : it)));
+        showSuccess('Sugerencia descartada.');
+      } catch (err) {
+        showError(err, 'No se pudo descartar la sugerencia.');
+      }
+    },
+    [showError, showSuccess]
+  );
+
   const filteredItems = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
     return items.filter((item) => {
       if (onlyMine && (!user || item.assigneeId !== user.id)) return false;
+      if (assigneeFilter && item.assigneeId !== assigneeFilter) return false;
       if (onlyBlocked && !item.isBlocked) return false;
+      if (onlySuggestedCommits && !item.hasSuggestedCommits) return false;
+      if (onlyUnestimated && item.storyPoints !== null && item.storyPoints !== undefined) return false;
       if (statusFilter !== 'ALL' && item.status !== statusFilter) return false;
       if (q) {
         const matchesTitle = item.title.toLowerCase().includes(q);
@@ -192,13 +237,17 @@ export function BoardPage() {
       }
       return true;
     });
-  }, [items, onlyMine, onlyBlocked, statusFilter, searchQuery, user]);
+  }, [items, onlyMine, assigneeFilter, onlyBlocked, onlySuggestedCommits, onlyUnestimated, statusFilter, searchQuery, user]);
 
   if (loadingProject) {
     return (
-      <div className="flex flex-1 items-center justify-center p-10 text-sm text-text-secondary">
-        <Loader2 className="mr-2 h-4 w-4 animate-spin text-accent" />
-        Cargando proyecto…
+      <div className="flex flex-1 flex-col px-5 py-5 space-y-4 animate-pulse">
+        <div className="h-9 w-64 rounded-md bg-border-subtle/70" />
+        <div className="flex gap-4 overflow-hidden">
+          {[0, 1, 2, 3].map((i) => (
+            <div key={i} className="h-96 min-w-[280px] flex-1 rounded-lg border border-border-subtle bg-surface" />
+          ))}
+        </div>
       </div>
     );
   }
@@ -295,13 +344,55 @@ export function BoardPage() {
           onClick={() => setOnlyBlocked((prev) => !prev)}
           className={`inline-flex items-center gap-1.5 rounded-md border px-2.5 py-1.5 text-xs font-medium transition-colors cursor-pointer ${
             onlyBlocked
-              ? 'border-red-400 bg-red-50 text-red-700 dark:border-red-900/70 dark:bg-red-950/40 dark:text-red-300'
+              ? 'ao-badge-danger'
               : 'border-border-subtle bg-surface text-text-secondary hover:text-text-primary'
           }`}
         >
           <AlertOctagon className="h-3.5 w-3.5" />
           Bloqueadas
         </button>
+
+        <button
+          type="button"
+          onClick={() => setOnlySuggestedCommits((prev) => !prev)}
+          className={`inline-flex items-center gap-1.5 rounded-md border px-2.5 py-1.5 text-xs font-medium transition-colors cursor-pointer ${
+            onlySuggestedCommits
+              ? 'ao-badge-warn'
+              : 'border-border-subtle bg-surface text-text-secondary hover:text-text-primary'
+          }`}
+        >
+          <GitCommitHorizontal className="h-3.5 w-3.5" />
+          Commits pendientes
+        </button>
+
+        {selectedProject.methodology === 'SCRUM' && (
+          <button
+            type="button"
+            onClick={() => setOnlyUnestimated((prev) => !prev)}
+            className={`inline-flex items-center gap-1.5 rounded-md border px-2.5 py-1.5 text-xs font-medium transition-colors cursor-pointer ${
+              onlyUnestimated
+                ? 'border-accent bg-accent/10 text-accent'
+                : 'border-border-subtle bg-surface text-text-secondary hover:text-text-primary'
+            }`}
+          >
+            <Hash className="h-3.5 w-3.5" />
+            Sin estimar
+          </button>
+        )}
+
+        <select
+          value={assigneeFilter}
+          onChange={(e) => setAssigneeFilter(e.target.value)}
+          aria-label="Filtrar por miembro"
+          className="rounded-md border border-border-subtle bg-surface px-2.5 py-1.5 text-xs text-text-primary outline-none focus:border-accent cursor-pointer"
+        >
+          <option value="">Todos los miembros</option>
+          {members.map((m) => (
+            <option key={m.userId} value={m.userId}>
+              {m.name}
+            </option>
+          ))}
+        </select>
 
         <select
           value={statusFilter}
@@ -318,12 +409,15 @@ export function BoardPage() {
           ))}
         </select>
 
-        {(onlyMine || onlyBlocked || statusFilter !== 'ALL') && (
+        {(onlyMine || onlyBlocked || onlySuggestedCommits || onlyUnestimated || assigneeFilter || statusFilter !== 'ALL') && (
           <button
             type="button"
             onClick={() => {
               setOnlyMine(false);
               setOnlyBlocked(false);
+              setOnlySuggestedCommits(false);
+              setOnlyUnestimated(false);
+              setAssigneeFilter('');
               setStatusFilter('ALL');
             }}
             className="text-xs font-medium text-accent hover:underline cursor-pointer"
@@ -350,6 +444,8 @@ export function BoardPage() {
             await handleTransition(item, target);
           }}
           onOpenItem={handleOpenDrawer}
+          onConfirmCommit={handleConfirmCommit}
+          onDismissCommit={handleDismissCommit}
         />
       ) : (
         <TaskListView

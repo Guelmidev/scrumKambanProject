@@ -21,6 +21,8 @@ public record ProjectResponse(
         ApprovalMode approvalMode,
         String githubRepoUrl,
         boolean githubWebhookConfigured,
+        String logoUrl,
+        String bannerUrl,
         TeamRole myRole,
         String invitationCode,
         Instant createdAt
@@ -39,6 +41,8 @@ public record ProjectResponse(
                 project.getApprovalMode(),
                 project.getGithubRepoUrl(),
                 project.getGithubWebhookSecret() != null && !project.getGithubWebhookSecret().isBlank(),
+                project.getLogoUrl(),
+                project.getBannerUrl(),
                 myRole,
                 invitationCode,
                 project.getCreatedAt()

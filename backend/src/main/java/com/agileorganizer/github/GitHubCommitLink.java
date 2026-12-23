@@ -56,6 +56,15 @@ public class GitHubCommitLink {
     @Column(nullable = false, length = 20)
     private CommitLinkStatus status;
 
+    @Column(name = "files_changed")
+    private Integer filesChanged;
+
+    @Column(name = "additions")
+    private Integer additions;
+
+    @Column(name = "deletions")
+    private Integer deletions;
+
     @Column(name = "created_at", nullable = false)
     private Instant createdAt;
 
@@ -170,6 +179,30 @@ public class GitHubCommitLink {
 
     public void setStatus(CommitLinkStatus status) {
         this.status = status;
+    }
+
+    public Integer getFilesChanged() {
+        return filesChanged;
+    }
+
+    public void setFilesChanged(Integer filesChanged) {
+        this.filesChanged = filesChanged;
+    }
+
+    public Integer getAdditions() {
+        return additions;
+    }
+
+    public void setAdditions(Integer additions) {
+        this.additions = additions;
+    }
+
+    public Integer getDeletions() {
+        return deletions;
+    }
+
+    public void setDeletions(Integer deletions) {
+        this.deletions = deletions;
     }
 
     public Instant getCreatedAt() {

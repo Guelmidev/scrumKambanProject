@@ -1,4 +1,5 @@
-import { useState, type FormEvent } from 'react';
+import { useEffect, useMemo, useState, type FormEvent } from 'react';
+import { Link } from 'react-router-dom';
 import {
   AlertCircle,
   Copy,
@@ -14,24 +15,70 @@ import {
   X,
 } from 'lucide-react';
 import { ApiError } from '../api/client';
-import { teamApi } from '../api/endpoints';
+import { itemApi, teamApi } from '../api/endpoints';
 import { useAuth } from '../context/AuthContext';
 import { useWorkspace } from '../context/WorkspaceContext';
 import { useToast } from '../components/ToastProvider';
+import { Avatar } from '../components/Avatar';
 import {
   canManageTeam,
   formatLocalDate,
-  getInitials,
   ROLE_LABELS,
 } from '../utils/methodology';
-import type { Invitation, TeamRole } from '../types/api';
+import type { BacklogItem, Invitation, TeamRole } from '../types/api';
 
 const ASSIGNABLE_ROLES: TeamRole[] = ['PO', 'SM', 'DEV'];
 
 export function TeamPage() {
   const { user } = useAuth();
-  const { selectedTeam, refreshTeams, openModal } = useWorkspace();
+  const { selectedTeam, selectedProject, refreshTeams, openModal } = useWorkspace();
   const { showError, showSuccess } = useToast();
+
+  const [projectItems, setProjectItems] = useState<BacklogItem[]>([]);
+
+  useEffect(() => {
+    if (!selectedProject?.id) {
+      setProjectItems([]);
+      return;
+    }
+    let active = true;
+    itemApi
+      .listItems(selectedProject.id)
+      .then((data) => {
+        if (active) setProjectItems(data);
+      })
+      .catch(() => {
+        if (active) setProjectItems([]);
+      });
+    return () => {
+      active = false;
+    };
+  }, [selectedProject?.id]);
+
+  const workloadByUser = useMemo(() => {
+    const map = new Map<string, { active: number; blocked: number; points: number }>();
+    for (const it of projectItems) {
+      if (!it.assigneeId) continue;
+      const entry = map.get(it.assigneeId) ?? { active: 0, blocked: 0, points: 0 };
+      if (it.status === 'IN_PROGRESS' || it.status === 'IN_REVIEW' || it.status === 'TODO') {
+        entry.active += 1;
+        entry.points += it.storyPoints ?? 0;
+      }
+      if (it.isBlocked && it.status !== 'DONE') {
+        entry.blocked += 1;
+      }
+      map.set(it.assigneeId, entry);
+    }
+    return map;
+  }, [projectItems]);
+
+  const maxActive = useMemo(() => {
+    let m = 1;
+    workloadByUser.forEach((v) => {
+      if (v.active > m) m = v.active;
+    });
+    return m;
+  }, [workloadByUser]);
 
   const [actionError, setActionError] = useState<{ message: string; actionHint?: string } | null>(null);
   const [busyMemberId, setBusyMemberId] = useState<string | null>(null);
@@ -284,6 +331,7 @@ export function TeamPage() {
                 <th className="px-5 py-2.5">Miembro</th>
                 <th className="px-3 py-2.5">Email</th>
                 <th className="px-3 py-2.5">GitHub</th>
+                <th className="px-3 py-2.5">Carga activa</th>
                 <th className="px-3 py-2.5">Rol</th>
                 <th className="px-5 py-2.5 text-right">Acciones</th>
               </tr>
@@ -298,9 +346,7 @@ export function TeamPage() {
                   <tr key={member.userId} className="hover:bg-app/40">
                     <td className="px-5 py-3">
                       <div className="flex items-center gap-2.5">
-                        <span className="inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-full bg-accent/15 text-[11px] font-semibold text-accent">
-                          {getInitials(member.name)}
-                        </span>
+                        <Avatar name={member.name} src={member.avatarUrl} size="md" />
                         <div className="min-w-0">
                           <p className="truncate font-medium text-text-primary">
                             {member.name}
@@ -319,6 +365,41 @@ export function TeamPage() {
                     <td className="px-3 py-3 text-text-secondary">{member.email}</td>
                     <td className="px-3 py-3 font-mono text-[11px] text-text-secondary">
                       {member.githubUsername ? `@${member.githubUsername}` : '—'}
+                    </td>
+                    <td className="px-3 py-3">
+                      {(() => {
+                        const wl = workloadByUser.get(member.userId) ?? { active: 0, blocked: 0, points: 0 };
+                        const widthPct = Math.round((wl.active / maxActive) * 100);
+                        return (
+                          <Link
+                            to={`/board?assigneeId=${member.userId}`}
+                            className="inline-flex flex-col gap-1 min-w-[110px] group"
+                            title="Ver sus tareas en el tablero"
+                          >
+                            <div className="flex items-center gap-1.5 text-[11px] tabular-nums">
+                              <span className="font-semibold text-text-primary group-hover:text-accent">
+                                {wl.active} activa{wl.active === 1 ? '' : 's'}
+                              </span>
+                              {wl.points > 0 && (
+                                <span className="text-text-secondary">· {wl.points}p</span>
+                              )}
+                              {wl.blocked > 0 && (
+                                <span className="ao-badge-danger rounded border px-1 text-[10px] font-medium">
+                                  {wl.blocked} blq
+                                </span>
+                              )}
+                            </div>
+                            <div className="h-1.5 w-24 overflow-hidden rounded-full bg-app">
+                              <div
+                                className={`h-full rounded-full transition-[width] ${
+                                  wl.blocked > 0 ? 'bg-red-500' : 'bg-accent'
+                                }`}
+                                style={{ width: `${wl.active > 0 ? Math.max(12, widthPct) : 0}%` }}
+                              />
+                            </div>
+                          </Link>
+                        );
+                      })()}
                     </td>
                     <td className="px-3 py-3">
                       {canManage && !isMemberOwner ? (

@@ -2,6 +2,9 @@ package com.agileorganizer.github;
 
 import com.agileorganizer.audit.AuditLogService;
 import com.agileorganizer.exception.BusinessException;
+import com.agileorganizer.github.dto.GitHubCommitLinkResponse;
+import com.agileorganizer.github.dto.GitHubDryRunRequest;
+import com.agileorganizer.github.dto.GitHubDryRunResponse;
 import com.agileorganizer.item.BacklogItem;
 import com.agileorganizer.item.BacklogItemRepository;
 import com.agileorganizer.item.ItemService;
@@ -22,6 +25,7 @@ import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.data.domain.PageRequest;
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -192,6 +196,7 @@ public class GitHubWebhookService {
         link.setCompareUrl(effectiveCompareUrl);
         link.setMatchScore(matchResult.matchScore());
         link.setStatus(matchResult.status());
+        link.setFilesChanged(countChangedFiles(primaryCommit));
         link.setCreatedAt(Instant.now());
         link = commitLinkRepository.saveAndFlush(link);
 
@@ -270,6 +275,135 @@ public class GitHubWebhookService {
         return itemService.getItem(itemId, userId);
     }
 
+    @Transactional
+    public BacklogItemResponse dismissCommitLink(UUID itemId, UUID linkId, UUID userId) {
+        BacklogItem item = backlogItemRepository.findByIdAndDeletedAtIsNull(itemId)
+                .orElseThrow(() -> new BusinessException(
+                        HttpStatus.NOT_FOUND,
+                        "RESOURCE_NOT_FOUND",
+                        "Tarea no encontrada o eliminada.",
+                        "Recarga el tablero para actualizar la vista."
+                ));
+
+        TeamAccessGuard.ProjectContext ctx = teamAccessGuard.requireProjectMembership(item.getProject().getId(), userId);
+        Project project = ctx.project();
+        User actor = ctx.membership().getUser();
+
+        GitHubCommitLink link = commitLinkRepository.findByIdAndItemId(linkId, itemId)
+                .orElseThrow(() -> new BusinessException(
+                        HttpStatus.NOT_FOUND,
+                        "RESOURCE_NOT_FOUND",
+                        "Enlace de commit no encontrado para esta tarea.",
+                        "Recarga el detalle de la tarea e inténtalo de nuevo."
+                ));
+
+        if (link.getStatus() == CommitLinkStatus.SUGGESTED) {
+            link.setStatus(CommitLinkStatus.IGNORED);
+            commitLinkRepository.saveAndFlush(link);
+
+            auditLogService.log(
+                    project,
+                    item,
+                    item.getSprintId(),
+                    actor,
+                    "githubCommitDismissed",
+                    CommitLinkStatus.SUGGESTED.name(),
+                    CommitLinkStatus.IGNORED.name() + ":" + shortSha(link.getCommitSha())
+            );
+        }
+
+        return itemService.getItem(itemId, userId);
+    }
+
+    @Transactional(readOnly = true)
+    public List<Map<String, Object>> listRecentDeliveries(UUID projectId, UUID userId) {
+        teamAccessGuard.requireProjectMembership(projectId, userId);
+        return commitLinkRepository.findRecentByProjectId(projectId, PageRequest.of(0, 15))
+                .stream()
+                .map(link -> {
+                    Map<String, Object> row = new LinkedHashMap<>();
+                    row.put("link", GitHubCommitLinkResponse.from(link));
+                    row.put("itemKey", link.getItem().getItemKey());
+                    row.put("itemTitle", link.getItem().getTitle());
+                    return row;
+                })
+                .toList();
+    }
+
+    @Transactional(readOnly = true)
+    public GitHubDryRunResponse dryRunMatch(UUID projectId, UUID userId, GitHubDryRunRequest request) {
+        teamAccessGuard.requireProjectMembership(projectId, userId);
+        List<BacklogItem> allProjectItems =
+                backlogItemRepository.findByProjectIdAndDeletedAtIsNullOrderByPositionAscCreatedAtAsc(projectId);
+
+        List<BacklogItem> activeCandidates = allProjectItems.stream()
+                .filter(it -> ACTIVE_CANDIDATE_STATUSES.contains(it.getStatus()))
+                .filter(it -> request.authorId() == null
+                        || (it.getAssignee() != null && it.getAssignee().getId().equals(request.authorId())))
+                .toList();
+
+        CommitMatcherService.MatchResult result = commitMatcherService.match(
+                request.commitMessage(), allProjectItems, activeCandidates);
+
+        List<GitHubDryRunResponse.MatchCandidate> candidates = commitMatcherService
+                .scoreCandidates(request.commitMessage(), activeCandidates)
+                .stream()
+                .limit(5)
+                .map(c -> new GitHubDryRunResponse.MatchCandidate(
+                        c.item().getId(),
+                        c.item().getItemKey(),
+                        c.item().getTitle(),
+                        c.item().getStatus().name(),
+                        c.score(),
+                        c.keywordMatches()
+                ))
+                .toList();
+
+        GitHubDryRunResponse.MatchCandidate best = null;
+        if (result.matchedItem() != null) {
+            BacklogItem m = result.matchedItem();
+            int kwHits = candidates.stream()
+                    .filter(c -> c.itemId().equals(m.getId()))
+                    .mapToInt(GitHubDryRunResponse.MatchCandidate::keywordMatches)
+                    .findFirst()
+                    .orElse(0);
+            best = new GitHubDryRunResponse.MatchCandidate(
+                    m.getId(),
+                    m.getItemKey(),
+                    m.getTitle(),
+                    m.getStatus().name(),
+                    result.matchScore(),
+                    kwHits
+            );
+        }
+
+        return new GitHubDryRunResponse(
+                request.commitMessage(),
+                result.status(),
+                result.explicitKeyMatch(),
+                best,
+                candidates
+        );
+    }
+
+    private Integer countChangedFiles(JsonNode commit) {
+        if (commit == null || commit.isMissingNode() || commit.isNull()) {
+            return null;
+        }
+        Set<String> files = new HashSet<>();
+        for (String field : List.of("added", "modified", "removed")) {
+            JsonNode arr = commit.path(field);
+            if (arr.isArray()) {
+                for (JsonNode n : arr) {
+                    if (n.isTextual()) {
+                        files.add(n.asText());
+                    }
+                }
+            }
+        }
+        return files.isEmpty() ? null : files.size();
+    }
+
     private AutoMoveOutcome tryAutoMoveToReview(Project project,
                                                 BacklogItem item,
                                                 User actor,
@@ -313,6 +447,7 @@ public class GitHubWebhookService {
 
         Instant now = Instant.now();
         item.setStatus(ItemStatus.IN_REVIEW);
+        item.setStatusChangedAt(now);
         if (item.getStartedAt() == null) {
             item.setStartedAt(now);
         }

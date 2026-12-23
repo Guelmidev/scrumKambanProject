@@ -13,9 +13,15 @@ public record RetroNoteResponse(
         String content,
         UUID ownerId,
         String ownerName,
+        UUID convertedItemId,
+        String convertedItemKey,
         Instant createdAt
 ) {
     public static RetroNoteResponse from(RetrospectiveNote n) {
+        return from(n, null);
+    }
+
+    public static RetroNoteResponse from(RetrospectiveNote n, String convertedItemKey) {
         return new RetroNoteResponse(
                 n.getId(),
                 n.getSprint().getId(),
@@ -23,6 +29,8 @@ public record RetroNoteResponse(
                 n.getContent(),
                 n.getOwner().getId(),
                 n.getOwner().getName(),
+                n.getConvertedItemId(),
+                convertedItemKey,
                 n.getCreatedAt()
         );
     }

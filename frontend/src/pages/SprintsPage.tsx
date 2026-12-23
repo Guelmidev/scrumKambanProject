@@ -2,7 +2,9 @@ import { useCallback, useEffect, useMemo, useState, type FormEvent } from 'react
 import { Link } from 'react-router-dom';
 import {
   AlertCircle,
+  ArrowRight,
   CheckCircle2,
+  ClipboardCopy,
   IterationCcw,
   Loader2,
   Play,
@@ -33,7 +35,7 @@ import type {
 
 const SPRINT_BADGE_CLASSES: Record<SprintStatus, string> = {
   ACTIVE: 'border-accent/40 bg-accent/10 text-accent',
-  PLANNED: 'border-sky-200 bg-sky-50 text-sky-800 dark:border-sky-900/70 dark:bg-sky-950/40 dark:text-sky-300',
+  PLANNED: 'ao-badge-info',
   CLOSED: 'border-border-subtle bg-app text-text-secondary',
 };
 
@@ -83,6 +85,7 @@ export function SprintsPage() {
     ACTION_ITEM: '',
   });
   const [addingRetro, setAddingRetro] = useState<RetroCategory | null>(null);
+  const [convertingNoteId, setConvertingNoteId] = useState<string | null>(null);
 
   const canManage = canManageSprints(selectedProject?.myRole);
 
@@ -256,6 +259,54 @@ export function SprintsPage() {
       showError(err, 'No se pudo añadir la nota de retrospectiva.');
     } finally {
       setAddingRetro(null);
+    }
+  };
+
+  const handleConvertRetroNote = async (note: RetroNote) => {
+    if (!retroSprintId) return;
+    setConvertingNoteId(note.id);
+    try {
+      const updated = await sprintApi.convertRetroNote(retroSprintId, note.id);
+      setRetroNotes((prev) => prev.map((n) => (n.id === updated.id ? updated : n)));
+      showSuccess(`Tarea ${updated.convertedItemKey ?? ''} creada en el Backlog.`);
+      await loadData();
+    } catch (err) {
+      showError(err, 'No se pudo convertir la acción en tarea.');
+    } finally {
+      setConvertingNoteId(null);
+    }
+  };
+
+  const handleCopySprintSummary = async (sprint: Sprint) => {
+    const sprintItems = itemsBySprint.get(sprint.id) ?? [];
+    const done = sprintItems.filter((i) => i.status === 'DONE');
+    const inProgress = sprintItems.filter((i) => i.status === 'IN_PROGRESS' || i.status === 'IN_REVIEW');
+    const blocked = sprintItems.filter((i) => i.isBlocked);
+    const lines = [
+      `## ${sprint.name} (${SPRINT_STATUS_LABELS[sprint.status]})`,
+      sprint.goal ? `Objetivo: ${sprint.goal}` : '',
+      '',
+      `### Completadas (${done.length})`,
+      ...(done.length > 0
+        ? done.map((i) => `- **${i.itemKey}** ${i.title}${i.latestCommitUrl ? ` — [Ver código](${i.latestCommitUrl})` : ''}`)
+        : ['- Ninguna']),
+      '',
+      `### En curso / Revisión (${inProgress.length})`,
+      ...(inProgress.length > 0
+        ? inProgress.map((i) => `- **${i.itemKey}** ${i.title} (${STATUS_LABELS[i.status]})`)
+        : ['- Ninguna']),
+      ...(blocked.length > 0
+        ? ['', `### Bloqueadas (${blocked.length})`, ...blocked.map((i) => `- **${i.itemKey}** ${i.title}: ${i.blockReason || 'Sin motivo'}`)]
+        : []),
+    ]
+      .filter((l, idx, arr) => !(l === '' && arr[idx - 1] === ''))
+      .join('\n');
+
+    try {
+      await navigator.clipboard.writeText(lines);
+      showSuccess(`Resumen de «${sprint.name}» copiado.`);
+    } catch {
+      showError(new Error('No se pudo copiar el resumen al portapapeles.'));
     }
   };
 
@@ -442,6 +493,16 @@ export function SprintsPage() {
                       </div>
                     </div>
 
+                    <button
+                      type="button"
+                      onClick={() => void handleCopySprintSummary(sprint)}
+                      title="Copiar resumen Markdown para Daily/Stakeholders"
+                      className="inline-flex items-center gap-1 rounded-md border border-border-subtle bg-app px-2.5 py-1.5 text-xs font-medium text-text-secondary hover:border-accent hover:text-accent cursor-pointer"
+                    >
+                      <ClipboardCopy className="h-3.5 w-3.5" />
+                      Copiar resumen
+                    </button>
+
                     {canManage && sprint.status === 'PLANNED' && (
                       <button
                         type="button"
@@ -582,9 +643,34 @@ export function SprintsPage() {
                             <p className="whitespace-pre-wrap text-text-primary leading-relaxed">
                               {note.content}
                             </p>
-                            <p className="mt-1.5 text-[10px] text-text-secondary">
-                              {note.ownerName}
-                            </p>
+                            <div className="mt-2 flex items-center justify-between gap-2">
+                              <span className="text-[10px] text-text-secondary">
+                                {note.ownerName}
+                              </span>
+                              {category === 'ACTION_ITEM' &&
+                                (note.convertedItemId ? (
+                                  <Link
+                                    to={`/board?item=${note.convertedItemId}`}
+                                    className="ao-badge-success inline-flex items-center gap-1 rounded border px-1.5 py-0.5 text-[10px] font-medium"
+                                  >
+                                    Convertida: {note.convertedItemKey ?? 'Ver'}
+                                  </Link>
+                                ) : canManage ? (
+                                  <button
+                                    type="button"
+                                    disabled={convertingNoteId === note.id}
+                                    onClick={() => void handleConvertRetroNote(note)}
+                                    className="inline-flex items-center gap-1 rounded border border-accent/40 bg-accent/10 px-1.5 py-0.5 text-[10px] font-medium text-accent hover:bg-accent/20 disabled:opacity-50 cursor-pointer"
+                                  >
+                                    {convertingNoteId === note.id ? (
+                                      <Loader2 className="h-2.5 w-2.5 animate-spin" />
+                                    ) : (
+                                      <ArrowRight className="h-2.5 w-2.5" />
+                                    )}
+                                    Crear tarea
+                                  </button>
+                                ) : null)}
+                            </div>
                           </div>
                         ))
                       )}

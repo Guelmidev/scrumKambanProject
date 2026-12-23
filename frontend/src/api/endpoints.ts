@@ -1,6 +1,7 @@
 import { apiRequest, parseApiError } from './client';
 import type {
   AcceptInvitationRequest,
+  Attachment,
   BacklogItem,
   CalendarEvent,
   CalendarResponse,
@@ -16,6 +17,8 @@ import type {
   CreateSprintRequest,
   CreateTeamRequest,
   FlowMetrics,
+  GitHubDeliveryRow,
+  GitHubDryRunResult,
   ImportItemsResponse,
   Invitation,
   ItemFilterParams,
@@ -74,6 +77,19 @@ export const userApi = {
     return apiRequest<UserProfile>('/api/users/me', {
       method: 'PATCH',
       body: JSON.stringify(data),
+    });
+  },
+  uploadAvatar(file: File) {
+    const fd = new FormData();
+    fd.append('file', file);
+    return apiRequest<UserProfile>('/api/users/me/avatar', {
+      method: 'POST',
+      body: fd,
+    });
+  },
+  deleteAvatar() {
+    return apiRequest<UserProfile>('/api/users/me/avatar', {
+      method: 'DELETE',
     });
   },
 };
@@ -171,6 +187,43 @@ export const projectApi = {
       body: rawBody,
     });
   },
+  uploadLogo(projectId: string, file: File) {
+    const fd = new FormData();
+    fd.append('file', file);
+    return apiRequest<Project>(`/api/projects/${projectId}/logo`, {
+      method: 'POST',
+      body: fd,
+    });
+  },
+  deleteLogo(projectId: string) {
+    return apiRequest<Project>(`/api/projects/${projectId}/logo`, {
+      method: 'DELETE',
+    });
+  },
+  uploadBanner(projectId: string, file: File) {
+    const fd = new FormData();
+    fd.append('file', file);
+    return apiRequest<Project>(`/api/projects/${projectId}/banner`, {
+      method: 'POST',
+      body: fd,
+    });
+  },
+  deleteBanner(projectId: string) {
+    return apiRequest<Project>(`/api/projects/${projectId}/banner`, {
+      method: 'DELETE',
+    });
+  },
+  listGitHubDeliveries(projectId: string) {
+    return apiRequest<GitHubDeliveryRow[]>(`/api/projects/${projectId}/github/deliveries`, {
+      method: 'GET',
+    });
+  },
+  dryRunGitHubMatch(projectId: string, commitMessage: string, authorId?: string) {
+    return apiRequest<GitHubDryRunResult>(`/api/projects/${projectId}/github/dry-run`, {
+      method: 'POST',
+      body: JSON.stringify({ commitMessage, authorId: authorId || undefined }),
+    });
+  },
 };
 
 export const itemApi = {
@@ -236,6 +289,31 @@ export const itemApi = {
       method: 'POST',
     });
   },
+  dismissCommitLink(id: string, linkId: string) {
+    return apiRequest<BacklogItem>(`/api/items/${id}/commits/${linkId}/dismiss`, {
+      method: 'POST',
+    });
+  },
+  uploadAttachment(id: string, file: File, commentId?: string) {
+    const fd = new FormData();
+    fd.append('file', file);
+    const qs = commentId ? `?commentId=${encodeURIComponent(commentId)}` : '';
+    return apiRequest<Attachment>(`/api/items/${id}/attachments${qs}`, {
+      method: 'POST',
+      body: fd,
+    });
+  },
+  deleteAttachment(attachmentId: string) {
+    return apiRequest<void>(`/api/attachments/${attachmentId}`, {
+      method: 'DELETE',
+    });
+  },
+  setCover(id: string, attachmentId: string | null) {
+    return apiRequest<BacklogItem>(`/api/items/${id}/cover`, {
+      method: 'PATCH',
+      body: JSON.stringify({ attachmentId }),
+    });
+  },
 };
 
 export const sprintApi = {
@@ -266,6 +344,11 @@ export const sprintApi = {
     return apiRequest<RetroNote>(`/api/sprints/${sprintId}/retro`, {
       method: 'POST',
       body: JSON.stringify(data),
+    });
+  },
+  convertRetroNote(sprintId: string, noteId: string) {
+    return apiRequest<RetroNote>(`/api/sprints/${sprintId}/retro/${noteId}/convert`, {
+      method: 'POST',
     });
   },
 };

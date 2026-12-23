@@ -66,7 +66,7 @@ function UndoToastCard({
   return (
     <div
       role={toast.kind === 'error' ? 'alert' : 'status'}
-      className={`pointer-events-auto relative overflow-hidden rounded-lg border bg-surface px-4 py-3 text-sm ${
+      className={`ao-popover pointer-events-auto relative overflow-hidden rounded-lg border bg-surface-elevated px-4 py-3 text-sm ring-1 ring-black/5 dark:ring-white/5 transition-all duration-200 ${
         toast.kind === 'error'
           ? 'border-red-300 dark:border-red-900/70'
           : 'border-border-subtle'

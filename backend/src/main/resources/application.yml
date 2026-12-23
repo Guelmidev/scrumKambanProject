@@ -16,6 +16,10 @@ spring:
   flyway:
     enabled: true
     locations: classpath:db/migration
+  servlet:
+    multipart:
+      max-file-size: 25MB
+      max-request-size: 26MB
   jackson:
     time-zone: UTC
     serialization:
@@ -45,3 +49,5 @@ app:
   cookie:
     name: ao_session
     secure: ${COOKIE_SECURE:false}
+  storage:
+    dir: ${STORAGE_DIR:uploads}

@@ -30,7 +30,47 @@ export interface GitHubCommitLink {
   effectiveUrl: string;
   matchScore: number;
   status: CommitLinkStatus;
+  filesChanged: number | null;
+  additions: number | null;
+  deletions: number | null;
   createdAt: string;
+}
+
+export interface Attachment {
+  id: string;
+  itemId: string;
+  commentId: string | null;
+  uploadedById: string;
+  uploadedByName: string;
+  originalFilename: string;
+  mimeType: string;
+  sizeBytes: number;
+  downloadUrl: string;
+  isImage: boolean;
+  createdAt: string;
+}
+
+export interface GitHubDeliveryRow {
+  link: GitHubCommitLink;
+  itemKey: string;
+  itemTitle: string;
+}
+
+export interface GitHubMatchCandidate {
+  itemId: string;
+  itemKey: string;
+  title: string;
+  status: string;
+  score: number;
+  keywordMatches: number;
+}
+
+export interface GitHubDryRunResult {
+  commitMessage: string;
+  decision: CommitLinkStatus;
+  explicitKeyMatch: boolean;
+  bestMatch: GitHubMatchCandidate | null;
+  candidates: GitHubMatchCandidate[];
 }
 
 export interface ApiErrorPayload {
@@ -100,6 +140,8 @@ export interface ProjectSummary {
   wipInProgressLimit: number | null;
   wipReviewLimit: number | null;
   simpleUseInReview: boolean | null;
+  logoUrl: string | null;
+  bannerUrl: string | null;
   createdAt: string;
 }
 
@@ -136,6 +178,8 @@ export interface Project {
   approvalMode: ApprovalMode;
   githubRepoUrl: string | null;
   githubWebhookConfigured: boolean;
+  logoUrl: string | null;
+  bannerUrl: string | null;
   myRole: TeamRole;
   invitationCode: string | null;
   createdAt: string;
@@ -189,6 +233,7 @@ export interface BacklogItem {
   createdAt: string;
   startedAt: string | null;
   completedAt: string | null;
+  statusChangedAt: string | null;
   version: number;
   checklistTotal: number;
   checklistCompleted: number;
@@ -196,7 +241,12 @@ export interface BacklogItem {
   comments: TaskComment[];
   latestCommitUrl: string | null;
   hasSuggestedCommits: boolean;
+  latestSuggestedCommitLinkId: string | null;
   commitLinks: GitHubCommitLink[];
+  coverAttachmentId: string | null;
+  coverUrl: string | null;
+  attachmentCount: number;
+  attachments: Attachment[];
 }
 
 export interface CreateItemRequest {
@@ -228,6 +278,7 @@ export interface UpdateItemRequest {
   scheduledStart?: string | null;
   scheduledEnd?: string | null;
   sprintId?: string | null;
+  unassignSprint?: boolean;
   position?: number;
   version?: number;
 }
@@ -319,6 +370,8 @@ export interface RetroNote {
   content: string;
   ownerId: string;
   ownerName: string;
+  convertedItemId: string | null;
+  convertedItemKey: string | null;
   createdAt: string;
 }
 
