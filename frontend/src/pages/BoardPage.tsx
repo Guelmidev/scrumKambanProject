@@ -29,7 +29,7 @@ type ViewMode = 'board' | 'list';
 
 export function BoardPage() {
   const { user } = useAuth();
-  const { selectedTeam, selectedProject, loadingProject, searchQuery, openModal } = useWorkspace();
+  const { teams, selectedTeam, selectedProject, loadingProject, searchQuery, openModal } = useWorkspace();
   const { showError, showSuccess, showUndo } = useToast();
   const [searchParams, setSearchParams] = useSearchParams();
 
@@ -314,7 +314,8 @@ export function BoardPage() {
   }
 
   const columns = getBoardColumns(selectedProject.methodology, selectedProject.simpleUseInReview);
-  const members = selectedTeam?.members ?? [];
+  const members =
+    teams.find((t) => t.id === selectedProject.teamId)?.members ?? selectedTeam?.members ?? [];
 
   return (
     <div className="flex flex-1 flex-col px-5 py-4 space-y-3.5">

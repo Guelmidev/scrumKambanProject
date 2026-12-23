@@ -39,7 +39,7 @@ const TYPE_BADGE_CLASSES: Record<ItemType, string> = {
 };
 
 export function BacklogPage() {
-  const { selectedTeam, selectedProject, loadingProject, searchQuery, openModal } = useWorkspace();
+  const { teams, selectedTeam, selectedProject, loadingProject, searchQuery, openModal } = useWorkspace();
   const { showError, showSuccess, showUndo } = useToast();
 
   const [items, setItems] = useState<BacklogItem[]>([]);
@@ -202,6 +202,23 @@ export function BacklogPage() {
     }
   };
 
+  const handleAssignMember = async (item: BacklogItem, nextAssigneeId: string) => {
+    try {
+      const updated = await itemApi.updateItem(item.id, {
+        ...(nextAssigneeId ? { assigneeId: nextAssigneeId } : { unassign: true }),
+        version: item.version,
+      });
+      setItems((prev) => prev.map((it) => (it.id === updated.id ? updated : it)));
+      showSuccess(
+        nextAssigneeId
+          ? `${updated.itemKey} asignada a ${updated.assigneeName ?? 'miembro'}.`
+          : `${updated.itemKey} sin asignar.`
+      );
+    } catch (err) {
+      showError(err, 'No se pudo asignar el responsable.');
+    }
+  };
+
   const toggleSelect = (id: string) => {
     setSelectedIds((prev) => (prev.includes(id) ? prev.filter((x) => x !== id) : [...prev, id]));
   };
@@ -326,7 +343,8 @@ export function BacklogPage() {
     );
   }
 
-  const members = selectedTeam?.members ?? [];
+  const members =
+    teams.find((t) => t.id === selectedProject.teamId)?.members ?? selectedTeam?.members ?? [];
 
   return (
     <div className="mx-auto w-full max-w-6xl px-5 py-6 space-y-5">
@@ -631,7 +649,24 @@ export function BacklogPage() {
                     </td>
                   )}
                   <td className="px-3 py-2">
-                    {item.assigneeName ? (
+                    {canEdit ? (
+                      <div className="flex items-center gap-1.5">
+                        {item.assigneeName && <Avatar name={item.assigneeName} size="xs" />}
+                        <select
+                          value={item.assigneeId ?? ''}
+                          onChange={(e) => void handleAssignMember(item, e.target.value)}
+                          aria-label={`Responsable para ${item.itemKey}`}
+                          className="w-full min-w-[120px] rounded border border-border-subtle bg-app px-2 py-1 text-xs text-text-primary outline-none focus:border-accent cursor-pointer"
+                        >
+                          <option value="">Sin asignar</option>
+                          {members.map((m) => (
+                            <option key={m.userId} value={m.userId}>
+                              {m.name}
+                            </option>
+                          ))}
+                        </select>
+                      </div>
+                    ) : item.assigneeName ? (
                       <div className="flex items-center gap-1.5">
                         <Avatar name={item.assigneeName} size="xs" />
                         <span className="truncate text-text-secondary">{item.assigneeName}</span>
