@@ -335,14 +335,16 @@ class MetricsAndNotificationsIntegrationTest {
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.importedCount").value(2));
 
-        // Import CSV
-        String csvPayload = "title,type,status,storyPoints,priority,keywords\n\"Tarea CSV, con coma\",TASK,IN_PROGRESS,3,MEDIUM,csv;import\n";
+        // Import CSV (includes formula injection payload + multi-line quoted field)
+        String csvPayload = "title,description,type,status,storyPoints,priority,keywords\n"
+                + "\"Tarea CSV, con coma\",\"Linea 1\nLinea 2\",TASK,IN_PROGRESS,3,MEDIUM,csv;import\n"
+                + "\"=SUM(A1:A2)\",,TASK,TODO,1,LOW,formula\n";
         mockMvc.perform(post("/api/projects/{id}/import", projectId)
                         .cookie(owner.cookie)
                         .contentType("text/csv")
                         .content(csvPayload))
                 .andExpect(status().isOk())
-                .andExpect(jsonPath("$.importedCount").value(1));
+                .andExpect(jsonPath("$.importedCount").value(2));
 
         // Export JSON
         mockMvc.perform(get("/api/projects/{id}/export", projectId)
@@ -350,7 +352,8 @@ class MetricsAndNotificationsIntegrationTest {
                         .cookie(owner.cookie))
                 .andExpect(status().isOk())
                 .andExpect(content().contentTypeCompatibleWith(MediaType.APPLICATION_JSON))
-                .andExpect(jsonPath("$.length()").value(3));
+                .andExpect(jsonPath("$.length()").value(4))
+                .andExpect(jsonPath("$[?(@.title == 'Tarea CSV, con coma')].description").value(org.hamcrest.Matchers.hasItem("Linea 1\nLinea 2")));
 
         // Export CSV
         MvcResult csvRes = mockMvc.perform(get("/api/projects/{id}/export", projectId)
@@ -361,7 +364,8 @@ class MetricsAndNotificationsIntegrationTest {
                 .andReturn();
         assertThat(csvRes.getResponse().getContentAsString())
                 .contains("itemKey,title,description,type,status,storyPoints,priority,keywords,isBlocked,blockReason")
-                .contains("\"Tarea CSV, con coma\"");
+                .contains("\"Tarea CSV, con coma\"")
+                .contains("'=SUM(A1:A2)");
     }
 
     @Test

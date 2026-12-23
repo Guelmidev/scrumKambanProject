@@ -27,7 +27,7 @@ import {
   Upload,
   X,
 } from 'lucide-react';
-import { itemApi } from '../api/endpoints';
+import { itemApi, sprintApi } from '../api/endpoints';
 import { useAuth } from '../context/AuthContext';
 import { useToast } from './ToastProvider';
 import { Avatar } from './Avatar';
@@ -39,6 +39,7 @@ import {
   formatLocalDateTime,
   isStoryPointsEnabled,
   PRIORITY_LABELS,
+  SPRINT_STATUS_LABELS,
   STATUS_LABELS,
   toDateTimeLocalInput,
   TYPE_LABELS,
@@ -51,6 +52,7 @@ import type {
   ItemType,
   Priority,
   Project,
+  Sprint,
   TaskComment,
   TeamMember,
   UpdateItemRequest,
@@ -105,8 +107,11 @@ export function TaskDetailDrawer({
   const [keywordInput, setKeywordInput] = useState('');
   const [isBlocked, setIsBlocked] = useState(false);
   const [blockReason, setBlockReason] = useState('');
+  const [blockReasonError, setBlockReasonError] = useState(false);
   const [scheduledStart, setScheduledStart] = useState('');
   const [scheduledEnd, setScheduledEnd] = useState('');
+  const [sprintId, setSprintId] = useState<string>('');
+  const [sprints, setSprints] = useState<Sprint[]>([]);
 
   const [newCheckText, setNewCheckText] = useState('');
   const [addingCheck, setAddingCheck] = useState(false);
@@ -138,6 +143,7 @@ export function TaskDetailDrawer({
   const recorderRef = useRef<MediaRecorder | null>(null);
   const streamRef = useRef<MediaStream | null>(null);
   const chunksRef = useRef<BlobPart[]>([]);
+  const cancelRecordingRef = useRef(false);
 
   // Ref for auto-save debounce & serialized PATCH queue
   const autoSaveTimerRef = useRef<number | null>(null);
@@ -158,8 +164,10 @@ export function TaskDetailDrawer({
     setKeywords(data.keywords ?? []);
     setIsBlocked(Boolean(data.isBlocked));
     setBlockReason(data.blockReason ?? '');
+    setBlockReasonError(false);
     setScheduledStart(toDateTimeLocalInput(data.scheduledStart));
     setScheduledEnd(toDateTimeLocalInput(data.scheduledEnd));
+    setSprintId(data.sprintId ?? '');
   };
 
   const flushPendingSave = useCallback(() => {
@@ -186,13 +194,23 @@ export function TaskDetailDrawer({
           ...merged,
           version: current.version,
         });
-        itemRef.current = updated;
-        setItem(updated);
+        if (Object.keys(pendingPatchRef.current).length === 0) {
+          hydrate(updated);
+        } else {
+          itemRef.current = updated;
+          setItem(updated);
+        }
         onItemChanged(updated);
+        itemApi.listItemActivity(updated.id, 20).then((act) => {
+          if (itemRef.current?.id === updated.id) setItemActivity(act);
+        }).catch(() => {});
         setSaveState('saved');
         window.setTimeout(() => setSaveState((s) => (s === 'saved' ? 'idle' : s)), 1800);
       } catch (err) {
         setSaveState('idle');
+        if (itemRef.current && itemRef.current.id === snapshotId) {
+          hydrate(itemRef.current);
+        }
         showError(err, 'No se pudo guardar automáticamente.');
       }
     });
@@ -224,11 +242,18 @@ export function TaskDetailDrawer({
   );
 
   const handleClose = useCallback(() => {
+    if (
+      blockReasonError &&
+      !window.confirm('Marcaste la tarea como bloqueada sin motivo. ¿Cerrar sin guardar el bloqueo?')
+    ) {
+      return;
+    }
     void flushPendingSave();
     onClose();
-  }, [flushPendingSave, onClose]);
+  }, [blockReasonError, flushPendingSave, onClose]);
 
-  const stopActiveRecording = () => {
+  const stopActiveRecording = (discard = false) => {
+    cancelRecordingRef.current = discard;
     if (recorderRef.current && recorderRef.current.state !== 'inactive') {
       recorderRef.current.stop();
     }
@@ -275,6 +300,18 @@ export function TaskDetailDrawer({
         if (active) setProjectItems(list);
       })
       .catch(() => {});
+    if (project.methodology === 'SCRUM') {
+      sprintApi
+        .listSprints(project.id)
+        .then((list) => {
+          if (active) setSprints(list);
+        })
+        .catch(() => {
+          if (active) setSprints([]);
+        });
+    } else {
+      setSprints([]);
+    }
     itemApi
       .listItemActivity(itemId, 20)
       .then((act) => {
@@ -289,12 +326,17 @@ export function TaskDetailDrawer({
     return () => {
       active = false;
       void flushPendingSave();
+      cancelRecordingRef.current = true;
+      if (recorderRef.current && recorderRef.current.state !== 'inactive') {
+        recorderRef.current.stop();
+      }
       if (streamRef.current) {
         streamRef.current.getTracks().forEach((t) => t.stop());
         streamRef.current = null;
       }
+      setRecordingMode(null);
     };
-  }, [itemId, onClose, showError, flushPendingSave]);
+  }, [itemId, project.id, project.methodology, onClose, showError, flushPendingSave]);
 
   if (!itemId) return null;
 
@@ -333,11 +375,13 @@ export function TaskDetailDrawer({
   const handleFileDrop = (e: DragEvent<HTMLElement>) => {
     e.preventDefault();
     setDragOverFiles(false);
+    if (isClosedSprint) return;
     const files = Array.from(e.dataTransfer.files);
     if (files.length > 0) void uploadFiles(files);
   };
 
   const handlePaste = (e: ClipboardEvent<HTMLElement>) => {
+    if (isClosedSprint) return;
     const files: File[] = [];
     for (const it of Array.from(e.clipboardData.items)) {
       if (it.kind === 'file') {
@@ -375,10 +419,13 @@ export function TaskDetailDrawer({
   };
 
   const handleSetCover = async (attachmentId: string | null) => {
-    if (!item) return;
+    const startItem = itemRef.current;
+    if (!startItem) return;
     try {
-      const updated = await itemApi.setCover(item.id, attachmentId);
-      hydrate(updated);
+      const updated = await itemApi.setCover(startItem.id, attachmentId);
+      if (itemRef.current?.id === startItem.id) {
+        hydrate(updated);
+      }
       onItemChanged(updated);
       showSuccess(attachmentId ? 'Portada actualizada.' : 'Portada eliminada.');
     } catch (err) {
@@ -395,11 +442,19 @@ export function TaskDetailDrawer({
       showError(new Error('Tu navegador no soporta grabación multimedia.'));
       return;
     }
+    const startItemId = itemRef.current?.id;
+    cancelRecordingRef.current = false;
     try {
       const stream =
         mode === 'audio'
           ? await navigator.mediaDevices.getUserMedia({ audio: true })
           : await navigator.mediaDevices.getDisplayMedia({ video: true, audio: false });
+
+      if (cancelRecordingRef.current || !itemRef.current || itemRef.current.id !== startItemId) {
+        cancelRecordingRef.current = false;
+        stream.getTracks().forEach((t) => t.stop());
+        return;
+      }
 
       streamRef.current = stream;
       chunksRef.current = [];
@@ -412,13 +467,15 @@ export function TaskDetailDrawer({
         if (ev.data.size > 0) chunksRef.current.push(ev.data);
       };
       recorder.onstop = () => {
+        const shouldDiscard = cancelRecordingRef.current;
+        cancelRecordingRef.current = false;
         const finalMime = recorder.mimeType || mimeType;
         const blob = new Blob(chunksRef.current, { type: finalMime });
         chunksRef.current = [];
         stream.getTracks().forEach((t) => t.stop());
         streamRef.current = null;
         setRecordingMode(null);
-        if (blob.size > 0) {
+        if (!shouldDiscard && blob.size > 0) {
           const ext = finalMime.includes('mp4') ? 'mp4' : 'webm';
           const fname =
             mode === 'audio' ? `nota-voz-${Date.now()}.${ext}` : `clip-pantalla-${Date.now()}.${ext}`;
@@ -441,8 +498,20 @@ export function TaskDetailDrawer({
 
   const handleReviewAction = async (targetStatus: ItemStatus) => {
     if (!item) return;
+    if (
+      targetStatus === 'DONE' &&
+      (item.openBlockerCount ?? 0) > 0 &&
+      !window.confirm(
+        `Esta tarea depende de ${item.openBlockerCount} tarea(s) aún sin completar. ¿Aprobar igualmente?`
+      )
+    ) {
+      return;
+    }
     const updated = await onTransition(item, targetStatus);
-    if (updated) hydrate(updated);
+    if (updated) {
+      hydrate(updated);
+      itemApi.listItemActivity(updated.id, 20).then(setItemActivity).catch(() => {});
+    }
   };
 
   const handleAddKeyword = () => {
@@ -512,16 +581,42 @@ export function TaskDetailDrawer({
     }
   };
 
+  const handleDeleteChecklist = async (checkId: string) => {
+    const startItem = itemRef.current;
+    if (!startItem) return;
+    try {
+      await itemApi.deleteChecklistItem(checkId);
+      const latest = itemRef.current;
+      if (!latest || latest.id !== startItem.id) return;
+      const nextChecklist = latest.checklist.filter((c) => c.id !== checkId);
+      const updated: BacklogItem = {
+        ...latest,
+        checklist: nextChecklist,
+        checklistTotal: nextChecklist.length,
+        checklistCompleted: nextChecklist.filter((c) => c.isCompleted).length,
+      };
+      itemRef.current = updated;
+      setItem(updated);
+      onItemChanged(updated);
+    } catch (err) {
+      showError(err, 'No se pudo eliminar el elemento de la checklist.');
+    }
+  };
+
   const handleAddComment = async (e: FormEvent) => {
     e.preventDefault();
-    if (!item || !newComment.trim()) return;
+    const startItem = itemRef.current;
+    if (!startItem || !newComment.trim()) return;
     setAddingComment(true);
     try {
-      const comment = await itemApi.addComment(item.id, { content: newComment.trim() });
+      const comment = await itemApi.addComment(startItem.id, { content: newComment.trim() });
+      const latest = itemRef.current;
+      if (!latest || latest.id !== startItem.id) return;
       const updated: BacklogItem = {
-        ...item,
-        comments: [...item.comments, comment],
+        ...latest,
+        comments: [...latest.comments, comment],
       };
+      itemRef.current = updated;
       setItem(updated);
       onItemChanged(updated);
       setNewComment('');
@@ -535,14 +630,18 @@ export function TaskDetailDrawer({
   };
 
   const handleSaveCommentEdit = async (comment: TaskComment) => {
+    const startItem = itemRef.current;
     const trimmed = editingCommentText.trim();
-    if (!item || !trimmed) return;
+    if (!startItem || !trimmed) return;
     try {
       const saved = await itemApi.updateComment(comment.id, trimmed);
+      const latest = itemRef.current;
+      if (!latest || latest.id !== startItem.id) return;
       const updated: BacklogItem = {
-        ...item,
-        comments: item.comments.map((c) => (c.id === saved.id ? saved : c)),
+        ...latest,
+        comments: latest.comments.map((c) => (c.id === saved.id ? saved : c)),
       };
+      itemRef.current = updated;
       setItem(updated);
       onItemChanged(updated);
       setEditingCommentId(null);
@@ -553,14 +652,18 @@ export function TaskDetailDrawer({
   };
 
   const handleDeleteComment = async (commentId: string) => {
-    if (!item) return;
+    const startItem = itemRef.current;
+    if (!startItem) return;
     if (!window.confirm('¿Eliminar este comentario?')) return;
     try {
       await itemApi.deleteComment(commentId);
+      const latest = itemRef.current;
+      if (!latest || latest.id !== startItem.id) return;
       const updated: BacklogItem = {
-        ...item,
-        comments: item.comments.filter((c) => c.id !== commentId),
+        ...latest,
+        comments: latest.comments.filter((c) => c.id !== commentId),
       };
+      itemRef.current = updated;
       setItem(updated);
       onItemChanged(updated);
     } catch (err) {
@@ -584,11 +687,14 @@ export function TaskDetailDrawer({
   };
 
   const handleConfirmCommit = async (linkId: string) => {
-    if (!item) return;
+    const startItem = itemRef.current;
+    if (!startItem) return;
     setCommitBusyId(linkId);
     try {
-      const updated = await itemApi.confirmCommitLink(item.id, linkId);
-      hydrate(updated);
+      const updated = await itemApi.confirmCommitLink(startItem.id, linkId);
+      if (itemRef.current?.id === startItem.id) {
+        hydrate(updated);
+      }
       onItemChanged(updated);
       showSuccess('Commit confirmado y enlazado.');
     } catch (err) {
@@ -599,11 +705,14 @@ export function TaskDetailDrawer({
   };
 
   const handleDismissCommit = async (linkId: string) => {
-    if (!item) return;
+    const startItem = itemRef.current;
+    if (!startItem) return;
     setCommitBusyId(linkId);
     try {
-      const updated = await itemApi.dismissCommitLink(item.id, linkId);
-      hydrate(updated);
+      const updated = await itemApi.dismissCommitLink(startItem.id, linkId);
+      if (itemRef.current?.id === startItem.id) {
+        hydrate(updated);
+      }
       onItemChanged(updated);
       showSuccess('Sugerencia descartada.');
     } catch (err) {
@@ -619,11 +728,15 @@ export function TaskDetailDrawer({
     setDepBusy(true);
     try {
       const updated = await itemApi.addDependency(startItem.id, selectedBlockerId);
-      hydrate(updated);
+      if (itemRef.current?.id === startItem.id) {
+        hydrate(updated);
+        setSelectedBlockerId('');
+        itemApi.listItemActivity(startItem.id, 20).then((act) => {
+          if (itemRef.current?.id === startItem.id) setItemActivity(act);
+        }).catch(() => {});
+      }
       onItemChanged(updated);
-      setSelectedBlockerId('');
       showSuccess('Dependencia añadida.');
-      itemApi.listItemActivity(startItem.id, 20).then(setItemActivity).catch(() => {});
     } catch (err) {
       showError(err, 'No se pudo añadir la dependencia.');
     } finally {
@@ -637,10 +750,14 @@ export function TaskDetailDrawer({
     setDepBusy(true);
     try {
       const updated = await itemApi.removeDependency(startItem.id, dependsOnId);
-      hydrate(updated);
+      if (itemRef.current?.id === startItem.id) {
+        hydrate(updated);
+        itemApi.listItemActivity(startItem.id, 20).then((act) => {
+          if (itemRef.current?.id === startItem.id) setItemActivity(act);
+        }).catch(() => {});
+      }
       onItemChanged(updated);
       showSuccess('Dependencia eliminada.');
-      itemApi.listItemActivity(startItem.id, 20).then(setItemActivity).catch(() => {});
     } catch (err) {
       showError(err, 'No se pudo eliminar la dependencia.');
     } finally {
@@ -660,6 +777,19 @@ export function TaskDetailDrawer({
   const fileAttachments = attachments.filter((a) => !a.isImage);
   const activityCount = (item?.comments.length ?? 0) + attachments.length + suggestedCommits.length + linkedCommits.length;
   const canModerate = project.myRole === 'OWNER' || project.myRole === 'PO' || project.myRole === 'SM';
+  const itemSprint = item?.sprintId ? sprints.find((s) => s.id === item.sprintId) ?? null : null;
+  const isClosedSprint = itemSprint?.status === 'CLOSED';
+  const canEditRestricted = canModerate && !isClosedSprint;
+  const canEditPoints = !isClosedSprint && (canModerate || itemSprint?.status !== 'ACTIVE');
+  const canApprove =
+    !isClosedSprint &&
+    (project.approvalMode === 'PEER_REVIEW'
+      ? !item?.assigneeId || item.assigneeId !== user?.id
+      : canModerate);
+  const canRequestChanges = !isClosedSprint && project.myRole !== 'PO';
+  const selectableSprints = sprints.filter(
+    (s) => s.status === 'PLANNED' || s.status === 'ACTIVE' || s.id === sprintId
+  );
 
   return (
     <div
@@ -699,7 +829,7 @@ export function TaskDetailDrawer({
             )}
           </div>
           <div className="flex items-center gap-1.5">
-            {item && (
+            {item && canEditRestricted && (
               <button
                 type="button"
                 onClick={() => void handleDelete()}
@@ -766,37 +896,66 @@ export function TaskDetailDrawer({
             {item.coverUrl && (
               <div className="relative h-32 w-full overflow-hidden rounded-lg border border-border-subtle bg-app">
                 <img src={item.coverUrl} alt={`Portada de ${item.itemKey}`} className="h-full w-full object-cover" />
-                <button
-                  type="button"
-                  onClick={() => void handleSetCover(null)}
-                  className="absolute right-2 top-2 rounded-md bg-black/60 px-2 py-1 text-[11px] font-medium text-white hover:bg-black/80 cursor-pointer"
-                >
-                  Quitar portada
-                </button>
+                {!isClosedSprint && (
+                  <button
+                    type="button"
+                    onClick={() => void handleSetCover(null)}
+                    className="absolute right-2 top-2 rounded-md bg-black/60 px-2 py-1 text-[11px] font-medium text-white hover:bg-black/80 cursor-pointer"
+                  >
+                    Quitar portada
+                  </button>
+                )}
+              </div>
+            )}
+
+            {isClosedSprint && (
+              <div className="rounded-lg border border-border-subtle bg-app px-3 py-2 text-xs text-text-secondary">
+                Sprint cerrado — esta tarea es de solo lectura y no puede modificarse.
+              </div>
+            )}
+
+            {!isClosedSprint && !canModerate && (
+              <div className="rounded-lg border border-border-subtle bg-app px-3 py-2 text-xs text-text-secondary">
+                Modo Developer — puedes editar estimación (en Backlog o sprint planificado), bloqueo, checklist, comentarios y adjuntos.
               </div>
             )}
 
             {item.status === 'IN_REVIEW' && (
               <div className="ao-badge-info flex flex-wrap items-center justify-between gap-3 rounded-lg border p-3">
-                <p className="text-xs font-medium">Pendiente de revisión.</p>
-                <div className="flex items-center gap-2">
-                  <button
-                    type="button"
-                    onClick={() => void handleReviewAction('IN_PROGRESS')}
-                    className="inline-flex items-center gap-1 rounded-md border border-border-subtle bg-surface px-2.5 py-1 text-xs font-medium text-text-primary hover:bg-app cursor-pointer"
-                  >
-                    <RotateCcw className="h-3.5 w-3.5" />
-                    Pedir cambios
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => void handleReviewAction('DONE')}
-                    className="inline-flex items-center gap-1 rounded-md bg-accent px-2.5 py-1 text-xs font-medium text-white hover:bg-accent-hover cursor-pointer"
-                  >
-                    <Check className="h-3.5 w-3.5" />
-                    Aprobar
-                  </button>
+                <div>
+                  <p className="text-xs font-medium">Pendiente de revisión.</p>
+                  {!canApprove && !isClosedSprint && (
+                    <p className="mt-0.5 text-[11px] opacity-85">
+                      {project.approvalMode === 'PEER_REVIEW'
+                        ? 'En Peer Review no puedes aprobar tu propia tarea.'
+                        : 'Solo Owner, PO o SM pueden aprobar esta tarea.'}
+                    </p>
+                  )}
                 </div>
+                {(canRequestChanges || canApprove) && (
+                  <div className="flex items-center gap-2">
+                    {canRequestChanges && (
+                      <button
+                        type="button"
+                        onClick={() => void handleReviewAction('IN_PROGRESS')}
+                        className="inline-flex items-center gap-1 rounded-md border border-border-subtle bg-surface px-2.5 py-1 text-xs font-medium text-text-primary hover:bg-app cursor-pointer"
+                      >
+                        <RotateCcw className="h-3.5 w-3.5" />
+                        Pedir cambios
+                      </button>
+                    )}
+                    {canApprove && (
+                      <button
+                        type="button"
+                        onClick={() => void handleReviewAction('DONE')}
+                        className="inline-flex items-center gap-1 rounded-md bg-accent px-2.5 py-1 text-xs font-medium text-white hover:bg-accent-hover cursor-pointer"
+                      >
+                        <Check className="h-3.5 w-3.5" />
+                        Aprobar
+                      </button>
+                    )}
+                  </div>
+                )}
               </div>
             )}
 
@@ -804,13 +963,14 @@ export function TaskDetailDrawer({
             <input
               type="text"
               value={title}
+              disabled={!canEditRestricted}
               onChange={(e) => {
                 const v = e.target.value;
                 setTitle(v);
                 if (v.trim()) scheduleAutoSave({ title: v.trim() });
               }}
               aria-label="Título de la tarea"
-              className="w-full rounded-md border border-transparent bg-transparent px-1 py-1 text-base font-semibold text-text-primary outline-none transition-colors hover:bg-app focus:border-accent focus:bg-app"
+              className="w-full rounded-md border border-transparent bg-transparent px-1 py-1 text-base font-semibold text-text-primary outline-none transition-colors hover:bg-app focus:border-accent focus:bg-app disabled:opacity-75 disabled:hover:bg-transparent"
             />
 
             {/* Grid compacto de campos clave */}
@@ -821,12 +981,13 @@ export function TaskDetailDrawer({
                 </label>
                 <select
                   value={assigneeId}
+                  disabled={!canEditRestricted}
                   onChange={(e) => {
                     const v = e.target.value;
                     setAssigneeId(v);
                     void persistPatch(v ? { assigneeId: v } : { unassign: true });
                   }}
-                  className="mt-1 w-full rounded border border-border-subtle bg-surface px-2 py-1 text-xs text-text-primary outline-none focus:border-accent cursor-pointer"
+                  className="mt-1 w-full rounded border border-border-subtle bg-surface px-2 py-1 text-xs text-text-primary outline-none focus:border-accent cursor-pointer disabled:cursor-not-allowed disabled:opacity-60"
                 >
                   <option value="">Sin asignar</option>
                   {members.map((m) => (
@@ -843,12 +1004,13 @@ export function TaskDetailDrawer({
                 </label>
                 <select
                   value={type}
+                  disabled={!canEditRestricted}
                   onChange={(e) => {
                     const v = e.target.value as ItemType;
                     setType(v);
                     void persistPatch({ type: v });
                   }}
-                  className="mt-1 w-full rounded border border-border-subtle bg-surface px-2 py-1 text-xs text-text-primary outline-none focus:border-accent cursor-pointer"
+                  className="mt-1 w-full rounded border border-border-subtle bg-surface px-2 py-1 text-xs text-text-primary outline-none focus:border-accent cursor-pointer disabled:cursor-not-allowed disabled:opacity-60"
                 >
                   {ITEM_TYPES.map((t) => (
                     <option key={t} value={t}>
@@ -864,12 +1026,13 @@ export function TaskDetailDrawer({
                 </label>
                 <select
                   value={priority}
+                  disabled={!canEditRestricted}
                   onChange={(e) => {
                     const v = e.target.value as Priority;
                     setPriority(v);
                     void persistPatch({ priority: v });
                   }}
-                  className="mt-1 w-full rounded border border-border-subtle bg-surface px-2 py-1 text-xs text-text-primary outline-none focus:border-accent cursor-pointer"
+                  className="mt-1 w-full rounded border border-border-subtle bg-surface px-2 py-1 text-xs text-text-primary outline-none focus:border-accent cursor-pointer disabled:cursor-not-allowed disabled:opacity-60"
                 >
                   {PRIORITIES.map((p) => (
                     <option key={p} value={p}>
@@ -886,17 +1049,47 @@ export function TaskDetailDrawer({
                   </label>
                   <select
                     value={storyPoints}
+                    disabled={!canEditPoints}
                     onChange={(e) => {
                       const v = e.target.value;
                       setStoryPoints(v);
-                      if (v) void persistPatch({ storyPoints: Number(v) });
+                      if (v) {
+                        void persistPatch({ storyPoints: Number(v) });
+                      } else {
+                        void persistPatch({ clearStoryPoints: true });
+                      }
                     }}
-                    className="mt-1 w-full rounded border border-border-subtle bg-surface px-2 py-1 text-xs tabular-nums text-text-primary outline-none focus:border-accent cursor-pointer"
+                    className="mt-1 w-full rounded border border-border-subtle bg-surface px-2 py-1 text-xs tabular-nums text-text-primary outline-none focus:border-accent cursor-pointer disabled:cursor-not-allowed disabled:opacity-60"
                   >
                     <option value="">—</option>
                     {FIBONACCI_POINTS.map((pt) => (
                       <option key={pt} value={pt}>
                         {pt}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+              )}
+
+              {project.methodology === 'SCRUM' && (
+                <div className="col-span-2 sm:col-span-4">
+                  <label className="block text-[10px] font-semibold uppercase tracking-wider text-text-secondary">
+                    Sprint
+                  </label>
+                  <select
+                    value={sprintId}
+                    disabled={!canEditRestricted}
+                    onChange={(e) => {
+                      const v = e.target.value;
+                      setSprintId(v);
+                      void persistPatch(v ? { sprintId: v } : { unassignSprint: true });
+                    }}
+                    className="mt-1 w-full rounded border border-border-subtle bg-surface px-2 py-1 text-xs text-text-primary outline-none focus:border-accent cursor-pointer disabled:cursor-not-allowed disabled:opacity-60"
+                  >
+                    <option value="">Sin sprint (Backlog)</option>
+                    {selectableSprints.map((s) => (
+                      <option key={s.id} value={s.id}>
+                        {s.name} ({SPRINT_STATUS_LABELS[s.status]})
                       </option>
                     ))}
                   </select>
@@ -933,13 +1126,14 @@ export function TaskDetailDrawer({
                 <textarea
                   rows={5}
                   value={description}
+                  disabled={!canEditRestricted}
                   onChange={(e) => {
                     const v = e.target.value;
                     setDescription(v);
                     scheduleAutoSave({ description: v });
                   }}
                   placeholder="Contexto o criterios de aceptación en Markdown… (Ctrl+V para pegar capturas)"
-                  className="mt-1.5 w-full rounded-md border border-border-subtle bg-app px-3 py-2 text-sm text-text-primary outline-none focus:border-accent"
+                  className="mt-1.5 w-full rounded-md border border-border-subtle bg-app px-3 py-2 text-sm text-text-primary outline-none focus:border-accent disabled:opacity-65"
                 />
               ) : (
                 <div className="mt-1.5 min-h-[120px] rounded-md border border-border-subtle bg-app p-3">
@@ -962,28 +1156,56 @@ export function TaskDetailDrawer({
                 <input
                   type="checkbox"
                   checked={isBlocked}
+                  disabled={isClosedSprint}
                   onChange={(e) => {
                     const next = e.target.checked;
                     setIsBlocked(next);
-                    void persistPatch({ isBlocked: next, blockReason: next ? blockReason.trim() : '' });
+                    if (next) {
+                      if (blockReason.trim()) {
+                        setBlockReasonError(false);
+                        void persistPatch({ isBlocked: true, blockReason: blockReason.trim() });
+                      } else {
+                        setBlockReasonError(true);
+                      }
+                    } else {
+                      setBlockReasonError(false);
+                      if (itemRef.current?.isBlocked) {
+                        void persistPatch({ isBlocked: false, blockReason: '' });
+                      }
+                    }
                   }}
-                  className="h-4 w-4 accent-red-600"
+                  className="h-4 w-4 accent-red-600 disabled:opacity-50"
                 />
                 <AlertOctagon className="h-3.5 w-3.5 text-red-600 dark:text-red-400" />
                 Marcar como bloqueada
               </label>
               {isBlocked && (
-                <input
-                  type="text"
-                  value={blockReason}
-                  onChange={(e) => {
-                    const v = e.target.value;
-                    setBlockReason(v);
-                    scheduleAutoSave({ isBlocked: true, blockReason: v.trim() });
-                  }}
-                  placeholder="Motivo del bloqueo…"
-                  className="mt-2 w-full rounded-md border border-red-200 bg-surface px-2.5 py-1.5 text-xs text-text-primary outline-none focus:border-red-500 dark:border-red-900/70"
-                />
+                <>
+                  <input
+                    type="text"
+                    value={blockReason}
+                    disabled={isClosedSprint}
+                    onChange={(e) => {
+                      const v = e.target.value;
+                      setBlockReason(v);
+                      if (v.trim()) {
+                        setBlockReasonError(false);
+                        scheduleAutoSave({ isBlocked: true, blockReason: v.trim() });
+                      } else {
+                        setBlockReasonError(true);
+                      }
+                    }}
+                    placeholder="Motivo del bloqueo…"
+                    className={`mt-2 w-full rounded-md border bg-surface px-2.5 py-1.5 text-xs text-text-primary outline-none focus:border-red-500 disabled:opacity-60 ${
+                      blockReasonError ? 'border-red-500' : 'border-red-200 dark:border-red-900/70'
+                    }`}
+                  />
+                  {blockReasonError && (
+                    <p className="mt-1 text-[11px] font-medium text-red-700 dark:text-red-300">
+                      Escribe el motivo del bloqueo para guardarlo.
+                    </p>
+                  )}
+                </>
               )}
             </div>
 
@@ -1001,41 +1223,59 @@ export function TaskDetailDrawer({
 
               <div className="mt-2.5 space-y-1">
                 {item.checklist.map((check) => (
-                  <button
+                  <div
                     key={check.id}
-                    type="button"
-                    onClick={() => void handleToggleChecklist(check.id, check.isCompleted)}
-                    className="flex w-full items-center gap-2.5 rounded-md px-2 py-1.5 text-left text-sm transition-colors hover:bg-app cursor-pointer"
+                    className="group flex items-center justify-between gap-2 rounded-md px-2 py-1.5 transition-colors hover:bg-app"
                   >
-                    {check.isCompleted ? (
-                      <CheckSquare className="h-4 w-4 shrink-0 text-accent" />
-                    ) : (
-                      <Square className="h-4 w-4 shrink-0 text-text-secondary" />
+                    <button
+                      type="button"
+                      disabled={isClosedSprint}
+                      onClick={() => void handleToggleChecklist(check.id, check.isCompleted)}
+                      className="flex min-w-0 flex-1 items-center gap-2.5 text-left text-sm cursor-pointer disabled:cursor-not-allowed disabled:opacity-65"
+                    >
+                      {check.isCompleted ? (
+                        <CheckSquare className="h-4 w-4 shrink-0 text-accent" />
+                      ) : (
+                        <Square className="h-4 w-4 shrink-0 text-text-secondary" />
+                      )}
+                      <span className={`truncate ${check.isCompleted ? 'text-text-secondary line-through' : 'text-text-primary'}`}>
+                        {check.text}
+                      </span>
+                    </button>
+                    {!isClosedSprint && (
+                      <button
+                        type="button"
+                        onClick={() => void handleDeleteChecklist(check.id)}
+                        aria-label={`Eliminar subtarea ${check.text}`}
+                        title="Eliminar subtarea"
+                        className="shrink-0 rounded p-1 text-text-secondary opacity-100 sm:opacity-0 sm:group-hover:opacity-100 focus:opacity-100 hover:text-red-500 cursor-pointer"
+                      >
+                        <Trash2 className="h-3.5 w-3.5" />
+                      </button>
                     )}
-                    <span className={check.isCompleted ? 'text-text-secondary line-through' : 'text-text-primary'}>
-                      {check.text}
-                    </span>
-                  </button>
+                  </div>
                 ))}
               </div>
 
-              <form onSubmit={handleAddChecklist} className="mt-2.5 flex gap-2">
-                <input
-                  type="text"
-                  value={newCheckText}
-                  onChange={(e) => setNewCheckText(e.target.value)}
-                  placeholder="Añadir subtarea…"
-                  className="flex-1 rounded-md border border-border-subtle bg-app px-2.5 py-1.5 text-xs text-text-primary outline-none focus:border-accent"
-                />
-                <button
-                  type="submit"
-                  disabled={addingCheck || !newCheckText.trim()}
-                  className="inline-flex items-center gap-1 rounded-md border border-border-subtle bg-surface px-2.5 py-1.5 text-xs font-medium text-text-primary hover:bg-app disabled:opacity-50 cursor-pointer"
-                >
-                  <Plus className="h-3.5 w-3.5" />
-                  Añadir
-                </button>
-              </form>
+              {!isClosedSprint && (
+                <form onSubmit={handleAddChecklist} className="mt-2.5 flex gap-2">
+                  <input
+                    type="text"
+                    value={newCheckText}
+                    onChange={(e) => setNewCheckText(e.target.value)}
+                    placeholder="Añadir subtarea…"
+                    className="flex-1 rounded-md border border-border-subtle bg-app px-2.5 py-1.5 text-xs text-text-primary outline-none focus:border-accent"
+                  />
+                  <button
+                    type="submit"
+                    disabled={addingCheck || !newCheckText.trim()}
+                    className="inline-flex items-center gap-1 rounded-md border border-border-subtle bg-surface px-2.5 py-1.5 text-xs font-medium text-text-primary hover:bg-app disabled:opacity-50 cursor-pointer"
+                  >
+                    <Plus className="h-3.5 w-3.5" />
+                    Añadir
+                  </button>
+                </form>
+              )}
             </section>
 
             {/* Dependencias entre tareas */}
@@ -1076,7 +1316,7 @@ export function TaskDetailDrawer({
                         </span>
                         <button
                           type="button"
-                          disabled={depBusy}
+                          disabled={depBusy || isClosedSprint}
                           onClick={() => void handleRemoveDependency(dep.id)}
                           aria-label={`Quitar dependencia ${dep.itemKey}`}
                           className="rounded p-0.5 text-text-secondary hover:text-red-500 cursor-pointer disabled:opacity-50"
@@ -1108,36 +1348,38 @@ export function TaskDetailDrawer({
                 </div>
               )}
 
-              <div className="flex gap-2">
-                <select
-                  value={selectedBlockerId}
-                  onChange={(e) => setSelectedBlockerId(e.target.value)}
-                  aria-label="Seleccionar tarea bloqueante"
-                  className="min-w-0 flex-1 rounded-md border border-border-subtle bg-app px-2.5 py-1.5 text-xs text-text-primary outline-none focus:border-accent cursor-pointer"
-                >
-                  <option value="">Añadir dependencia («bloqueada por»…)</option>
-                  {projectItems
-                    .filter(
-                      (candidate) =>
-                        candidate.id !== item.id &&
-                        !(item.blockedBy ?? []).some((b) => b.id === candidate.id)
-                    )
-                    .map((candidate) => (
-                      <option key={candidate.id} value={candidate.id}>
-                        {candidate.itemKey} · {candidate.title}
-                      </option>
-                    ))}
-                </select>
-                <button
-                  type="button"
-                  disabled={depBusy || !selectedBlockerId}
-                  onClick={() => void handleAddDependency()}
-                  className="inline-flex shrink-0 items-center gap-1 rounded-md border border-border-subtle bg-surface px-2.5 py-1.5 text-xs font-medium text-text-primary hover:border-accent hover:text-accent disabled:opacity-50 cursor-pointer"
-                >
-                  <Plus className="h-3.5 w-3.5" />
-                  Vincular
-                </button>
-              </div>
+              {!isClosedSprint && (
+                <div className="flex gap-2">
+                  <select
+                    value={selectedBlockerId}
+                    onChange={(e) => setSelectedBlockerId(e.target.value)}
+                    aria-label="Seleccionar tarea bloqueante"
+                    className="min-w-0 flex-1 rounded-md border border-border-subtle bg-app px-2.5 py-1.5 text-xs text-text-primary outline-none focus:border-accent cursor-pointer"
+                  >
+                    <option value="">Añadir dependencia («bloqueada por»…)</option>
+                    {projectItems
+                      .filter(
+                        (candidate) =>
+                          candidate.id !== item.id &&
+                          !(item.blockedBy ?? []).some((b) => b.id === candidate.id)
+                      )
+                      .map((candidate) => (
+                        <option key={candidate.id} value={candidate.id}>
+                          {candidate.itemKey} · {candidate.title}
+                        </option>
+                      ))}
+                  </select>
+                  <button
+                    type="button"
+                    disabled={depBusy || !selectedBlockerId}
+                    onClick={() => void handleAddDependency()}
+                    className="inline-flex shrink-0 items-center gap-1 rounded-md border border-border-subtle bg-surface px-2.5 py-1.5 text-xs font-medium text-text-primary hover:border-accent hover:text-accent disabled:opacity-50 cursor-pointer"
+                  >
+                    <Plus className="h-3.5 w-3.5" />
+                    Vincular
+                  </button>
+                </div>
+              )}
             </section>
 
             {/* Sección avanzada plegable (fechas y palabras clave) */}
@@ -1164,12 +1406,13 @@ export function TaskDetailDrawer({
                       <input
                         type="datetime-local"
                         value={scheduledStart}
+                        disabled={!canEditRestricted}
                         onChange={(e) => {
                           const v = e.target.value;
                           setScheduledStart(v);
                           if (v) void persistPatch({ scheduledStart: new Date(v).toISOString() });
                         }}
-                        className="mt-1 w-full rounded-md border border-border-subtle bg-app px-2.5 py-1.5 text-xs text-text-primary outline-none focus:border-accent"
+                        className="mt-1 w-full rounded-md border border-border-subtle bg-app px-2.5 py-1.5 text-xs text-text-primary outline-none focus:border-accent disabled:opacity-60"
                       />
                     </div>
                     <div>
@@ -1177,12 +1420,13 @@ export function TaskDetailDrawer({
                       <input
                         type="datetime-local"
                         value={scheduledEnd}
+                        disabled={!canEditRestricted}
                         onChange={(e) => {
                           const v = e.target.value;
                           setScheduledEnd(v);
                           if (v) void persistPatch({ scheduledEnd: new Date(v).toISOString() });
                         }}
-                        className="mt-1 w-full rounded-md border border-border-subtle bg-app px-2.5 py-1.5 text-xs text-text-primary outline-none focus:border-accent"
+                        className="mt-1 w-full rounded-md border border-border-subtle bg-app px-2.5 py-1.5 text-xs text-text-primary outline-none focus:border-accent disabled:opacity-60"
                       />
                     </div>
                   </div>
@@ -1193,6 +1437,7 @@ export function TaskDetailDrawer({
                       <input
                         type="text"
                         value={keywordInput}
+                        disabled={!canEditRestricted}
                         onChange={(e) => setKeywordInput(e.target.value)}
                         onKeyDown={(e) => {
                           if (e.key === 'Enter') {
@@ -1201,12 +1446,13 @@ export function TaskDetailDrawer({
                           }
                         }}
                         placeholder="ej. auth, login"
-                        className="flex-1 rounded-md border border-border-subtle bg-app px-2.5 py-1.5 text-xs text-text-primary outline-none focus:border-accent"
+                        className="flex-1 rounded-md border border-border-subtle bg-app px-2.5 py-1.5 text-xs text-text-primary outline-none focus:border-accent disabled:opacity-60"
                       />
                       <button
                         type="button"
+                        disabled={!canEditRestricted}
                         onClick={handleAddKeyword}
-                        className="rounded-md border border-border-subtle bg-surface px-2.5 py-1.5 text-xs font-medium text-text-primary hover:bg-app cursor-pointer"
+                        className="rounded-md border border-border-subtle bg-surface px-2.5 py-1.5 text-xs font-medium text-text-primary hover:bg-app cursor-pointer disabled:opacity-50"
                       >
                         Añadir
                       </button>
@@ -1219,13 +1465,15 @@ export function TaskDetailDrawer({
                             className="inline-flex items-center gap-1 rounded border border-border-subtle bg-app px-2 py-0.5 text-[11px] text-text-primary"
                           >
                             {tag}
-                            <button
-                              type="button"
-                              onClick={() => handleRemoveKeyword(tag)}
-                              className="text-text-secondary hover:text-text-primary cursor-pointer"
-                            >
-                              <X className="h-3 w-3" />
-                            </button>
+                            {canEditRestricted && (
+                              <button
+                                type="button"
+                                onClick={() => handleRemoveKeyword(tag)}
+                                className="text-text-secondary hover:text-text-primary cursor-pointer"
+                              >
+                                <X className="h-3 w-3" />
+                              </button>
+                            )}
                           </span>
                         ))}
                       </div>
@@ -1255,59 +1503,63 @@ export function TaskDetailDrawer({
                   <Paperclip className="h-4 w-4 text-text-secondary" />
                   Adjuntos y media ({attachments.length})
                 </h3>
-                <div className="flex items-center gap-1.5">
-                  <button
-                    type="button"
-                    onClick={() => void startRecording('audio')}
-                    className={`inline-flex items-center gap-1 rounded-md border px-2 py-1 text-[11px] font-medium cursor-pointer ${
-                      recordingMode === 'audio' ? 'ao-badge-danger' : 'border-border-subtle bg-app text-text-primary hover:border-accent'
-                    }`}
-                  >
-                    {recordingMode === 'audio' ? <><StopCircle className="h-3 w-3" /> Detener</> : <><Mic className="h-3 w-3" /> Voz</>}
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => void startRecording('screen')}
-                    className={`inline-flex items-center gap-1 rounded-md border px-2 py-1 text-[11px] font-medium cursor-pointer ${
-                      recordingMode === 'screen' ? 'ao-badge-danger' : 'border-border-subtle bg-app text-text-primary hover:border-accent'
-                    }`}
-                  >
-                    {recordingMode === 'screen' ? <><StopCircle className="h-3 w-3" /> Detener</> : <><Monitor className="h-3 w-3" /> Pantalla</>}
-                  </button>
-                  <button
-                    type="button"
-                    disabled={uploading}
-                    onClick={() => fileInputRef.current?.click()}
-                    className="inline-flex items-center gap-1 rounded-md border border-border-subtle bg-surface px-2.5 py-1 text-[11px] font-medium text-text-primary hover:border-accent disabled:opacity-50 cursor-pointer"
-                  >
-                    {uploading ? <Loader2 className="h-3 w-3 animate-spin" /> : <Upload className="h-3 w-3" />}
-                    Subir
-                  </button>
-                  <input
-                    ref={fileInputRef}
-                    type="file"
-                    multiple
-                    accept="image/png,image/jpeg,image/webp,image/gif,application/pdf,text/plain,application/zip,audio/*,video/*"
-                    className="hidden"
-                    onChange={(e) => {
-                      const files = Array.from(e.target.files ?? []);
-                      if (files.length > 0) void uploadFiles(files);
-                      e.target.value = '';
-                    }}
-                  />
-                </div>
+                {!isClosedSprint && (
+                  <div className="flex items-center gap-1.5">
+                    <button
+                      type="button"
+                      onClick={() => void startRecording('audio')}
+                      className={`inline-flex items-center gap-1 rounded-md border px-2 py-1 text-[11px] font-medium cursor-pointer ${
+                        recordingMode === 'audio' ? 'ao-badge-danger' : 'border-border-subtle bg-app text-text-primary hover:border-accent'
+                      }`}
+                    >
+                      {recordingMode === 'audio' ? <><StopCircle className="h-3 w-3" /> Detener</> : <><Mic className="h-3 w-3" /> Voz</>}
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => void startRecording('screen')}
+                      className={`inline-flex items-center gap-1 rounded-md border px-2 py-1 text-[11px] font-medium cursor-pointer ${
+                        recordingMode === 'screen' ? 'ao-badge-danger' : 'border-border-subtle bg-app text-text-primary hover:border-accent'
+                      }`}
+                    >
+                      {recordingMode === 'screen' ? <><StopCircle className="h-3 w-3" /> Detener</> : <><Monitor className="h-3 w-3" /> Pantalla</>}
+                    </button>
+                    <button
+                      type="button"
+                      disabled={uploading}
+                      onClick={() => fileInputRef.current?.click()}
+                      className="inline-flex items-center gap-1 rounded-md border border-border-subtle bg-surface px-2.5 py-1 text-[11px] font-medium text-text-primary hover:border-accent disabled:opacity-50 cursor-pointer"
+                    >
+                      {uploading ? <Loader2 className="h-3 w-3 animate-spin" /> : <Upload className="h-3 w-3" />}
+                      Subir
+                    </button>
+                    <input
+                      ref={fileInputRef}
+                      type="file"
+                      multiple
+                      accept="image/png,image/jpeg,image/webp,image/gif,application/pdf,text/plain,application/zip,audio/*,video/*"
+                      className="hidden"
+                      onChange={(e) => {
+                        const files = Array.from(e.target.files ?? []);
+                        if (files.length > 0) void uploadFiles(files);
+                        e.target.value = '';
+                      }}
+                    />
+                  </div>
+                )}
               </div>
 
-              <div
-                onClick={() => fileInputRef.current?.click()}
-                className={`flex cursor-pointer items-center justify-center rounded-lg border border-dashed px-4 py-2.5 text-xs transition-colors ${
-                  dragOverFiles
-                    ? 'border-accent bg-accent/10 text-accent'
-                    : 'border-border-subtle bg-app/50 text-text-secondary hover:border-accent/60'
-                }`}
-              >
-                Arrastra archivos, haz clic o pulsa <span className="mx-1 font-mono font-semibold">Ctrl+V</span> para capturas.
-              </div>
+              {!isClosedSprint && (
+                <div
+                  onClick={() => fileInputRef.current?.click()}
+                  className={`flex cursor-pointer items-center justify-center rounded-lg border border-dashed px-4 py-2.5 text-xs transition-colors ${
+                    dragOverFiles
+                      ? 'border-accent bg-accent/10 text-accent'
+                      : 'border-border-subtle bg-app/50 text-text-secondary hover:border-accent/60'
+                  }`}
+                >
+                  Arrastra archivos, haz clic o pulsa <span className="mx-1 font-mono font-semibold">Ctrl+V</span> para capturas.
+                </div>
+              )}
 
               {imageAttachments.length > 0 && (
                 <div className="grid grid-cols-3 gap-2">
@@ -1318,25 +1570,27 @@ export function TaskDetailDrawer({
                         <button type="button" onClick={() => setLightboxIndex(idx)} className="block h-20 w-full cursor-zoom-in">
                           <img src={img.downloadUrl} alt={img.originalFilename} loading="lazy" className="h-full w-full object-cover" />
                         </button>
-                        <div className="flex items-center justify-between gap-1 px-1.5 py-1 text-[10px] bg-surface border-t border-border-subtle">
-                          <button
-                            type="button"
-                            onClick={() => void handleSetCover(isCover ? null : img.id)}
-                            className={`inline-flex items-center gap-0.5 rounded px-1 py-0.5 font-medium cursor-pointer ${
-                              isCover ? 'bg-accent/15 text-accent' : 'text-text-secondary hover:text-text-primary'
-                            }`}
-                          >
-                            <ImageIcon className="h-2.5 w-2.5" />
-                            {isCover ? 'Portada' : 'Fijar'}
-                          </button>
-                          <button
-                            type="button"
-                            onClick={() => void handleDeleteAttachment(img.id)}
-                            className="rounded p-0.5 text-text-secondary hover:text-red-500 cursor-pointer"
-                          >
-                            <Trash2 className="h-2.5 w-2.5" />
-                          </button>
-                        </div>
+                        {!isClosedSprint && (
+                          <div className="flex items-center justify-between gap-1 px-1.5 py-1 text-[10px] bg-surface border-t border-border-subtle">
+                            <button
+                              type="button"
+                              onClick={() => void handleSetCover(isCover ? null : img.id)}
+                              className={`inline-flex items-center gap-0.5 rounded px-1 py-0.5 font-medium cursor-pointer ${
+                                isCover ? 'bg-accent/15 text-accent' : 'text-text-secondary hover:text-text-primary'
+                              }`}
+                            >
+                              <ImageIcon className="h-2.5 w-2.5" />
+                              {isCover ? 'Portada' : 'Fijar'}
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => void handleDeleteAttachment(img.id)}
+                              className="rounded p-0.5 text-text-secondary hover:text-red-500 cursor-pointer"
+                            >
+                              <Trash2 className="h-2.5 w-2.5" />
+                            </button>
+                          </div>
+                        )}
                       </div>
                     );
                   })}
@@ -1357,9 +1611,11 @@ export function TaskDetailDrawer({
                       <a href={att.downloadUrl} download={att.originalFilename} className="rounded p-1 text-text-secondary hover:text-accent">
                         <Download className="h-3.5 w-3.5" />
                       </a>
-                      <button type="button" onClick={() => void handleDeleteAttachment(att.id)} className="rounded p-1 text-text-secondary hover:text-red-500 cursor-pointer">
-                        <Trash2 className="h-3.5 w-3.5" />
-                      </button>
+                      {!isClosedSprint && (
+                        <button type="button" onClick={() => void handleDeleteAttachment(att.id)} className="rounded p-1 text-text-secondary hover:text-red-500 cursor-pointer">
+                          <Trash2 className="h-3.5 w-3.5" />
+                        </button>
+                      )}
                     </div>
                   </div>
                   {att.mimeType.startsWith('audio/') && <audio controls preload="metadata" src={att.downloadUrl} className="w-full h-8" />}
@@ -1394,24 +1650,26 @@ export function TaskDetailDrawer({
                       Sugerido · score {Number(link.matchScore).toFixed(3)}
                     </p>
                     <p className="mt-1 font-medium text-text-primary">{link.commitMessage}</p>
-                    <div className="mt-2 flex flex-wrap gap-2">
-                      <button
-                        type="button"
-                        disabled={confirmingLinkId === link.id}
-                        onClick={() => void handleConfirmCommit(link.id)}
-                        className="inline-flex items-center gap-1 rounded bg-accent px-2.5 py-1 text-[11px] font-medium text-white cursor-pointer"
-                      >
-                        <Check className="h-3 w-3" /> Confirmar
-                      </button>
-                      <button
-                        type="button"
-                        disabled={confirmingLinkId === link.id}
-                        onClick={() => void handleDismissCommit(link.id)}
-                        className="inline-flex items-center gap-1 rounded border border-border-subtle bg-surface px-2.5 py-1 text-[11px] text-text-primary cursor-pointer"
-                      >
-                        <X className="h-3 w-3" /> Descartar
-                      </button>
-                    </div>
+                    {!isClosedSprint && (
+                      <div className="mt-2 flex flex-wrap gap-2">
+                        <button
+                          type="button"
+                          disabled={confirmingLinkId === link.id}
+                          onClick={() => void handleConfirmCommit(link.id)}
+                          className="inline-flex items-center gap-1 rounded bg-accent px-2.5 py-1 text-[11px] font-medium text-white cursor-pointer"
+                        >
+                          <Check className="h-3 w-3" /> Confirmar
+                        </button>
+                        <button
+                          type="button"
+                          disabled={confirmingLinkId === link.id}
+                          onClick={() => void handleDismissCommit(link.id)}
+                          className="inline-flex items-center gap-1 rounded border border-border-subtle bg-surface px-2.5 py-1 text-[11px] text-text-primary cursor-pointer"
+                        >
+                          <X className="h-3 w-3" /> Descartar
+                        </button>
+                      </div>
+                    )}
                   </div>
                 ))}
 
@@ -1464,7 +1722,7 @@ export function TaskDetailDrawer({
                           </div>
                           <div className="flex items-center gap-1.5">
                             <span className="text-[10px] text-text-secondary">{formatLocalDateTime(comment.createdAt)}</span>
-                            {isMine && !isEditing && (
+                            {!isClosedSprint && isMine && !isEditing && (
                               <button
                                 type="button"
                                 onClick={() => {
@@ -1477,7 +1735,7 @@ export function TaskDetailDrawer({
                                 <Pencil className="h-3 w-3" />
                               </button>
                             )}
-                            {canDelete && !isEditing && (
+                            {!isClosedSprint && canDelete && !isEditing && (
                               <button
                                 type="button"
                                 onClick={() => void handleDeleteComment(comment.id)}
@@ -1526,7 +1784,8 @@ export function TaskDetailDrawer({
                 )}
               </div>
 
-              <form onSubmit={handleAddComment} className="relative space-y-2">
+              {!isClosedSprint && (
+                <form onSubmit={handleAddComment} className="relative space-y-2">
                 {mentionOpen && members.length > 0 && (
                   <div className="ao-popover absolute bottom-28 left-0 z-20 w-60 rounded-lg border border-border-subtle bg-surface-elevated p-1.5">
                     <p className="px-2 py-1 text-[10px] font-semibold uppercase tracking-wider text-text-secondary">
@@ -1605,7 +1864,8 @@ export function TaskDetailDrawer({
                     {addingComment ? 'Enviando…' : 'Comentar'}
                   </button>
                 </div>
-              </form>
+                </form>
+              )}
             </section>
 
             {/* Historial de actividad (AuditLog) */}
@@ -1632,8 +1892,8 @@ export function TaskDetailDrawer({
           coverAttachmentId={item.coverAttachmentId}
           onClose={() => setLightboxIndex(null)}
           onChangeIndex={setLightboxIndex}
-          onSetCover={(id) => void handleSetCover(id)}
-          onDelete={(id) => void handleDeleteAttachment(id)}
+          onSetCover={isClosedSprint ? undefined : (id) => void handleSetCover(id)}
+          onDelete={isClosedSprint ? undefined : (id) => void handleDeleteAttachment(id)}
         />
       )}
     </div>

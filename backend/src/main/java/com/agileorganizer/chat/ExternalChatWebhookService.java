@@ -110,13 +110,45 @@ public class ExternalChatWebhookService {
                 || addr.isMulticastAddress()) {
             return true;
         }
-        if (addr instanceof Inet6Address) {
-            byte[] bytes = addr.getAddress();
+        byte[] bytes = addr.getAddress();
+        if (bytes.length == 4) {
+            return isBlockedIpv4Bytes(bytes);
+        }
+        if (addr instanceof Inet6Address && bytes.length == 16) {
+            // IPv4-mapped IPv6 (::ffff:a.b.c.d)
+            if (isIpv4MappedIpv6(bytes)) {
+                byte[] v4 = new byte[]{bytes[12], bytes[13], bytes[14], bytes[15]};
+                return isBlockedIpv4Bytes(v4);
+            }
             // Unique local addresses fc00::/7
-            if (bytes.length == 16 && (bytes[0] & 0xFE) == 0xFC) {
+            if ((bytes[0] & 0xFE) == 0xFC) {
+                return true;
+            }
+            // Link-local fe80::/10
+            if ((bytes[0] & 0xFF) == 0xFE && (bytes[1] & 0xC0) == 0x80) {
                 return true;
             }
         }
         return false;
+    }
+
+    private boolean isIpv4MappedIpv6(byte[] bytes) {
+        for (int i = 0; i < 10; i++) {
+            if (bytes[i] != 0) return false;
+        }
+        return (bytes[10] & 0xFF) == 0xFF && (bytes[11] & 0xFF) == 0xFF;
+    }
+
+    private boolean isBlockedIpv4Bytes(byte[] b) {
+        int a = b[0] & 0xFF;
+        int c = b[1] & 0xFF;
+        return a == 0                              // 0.0.0.0/8
+                || a == 10                         // 10.0.0.0/8
+                || (a == 100 && (c & 0xC0) == 64)  // 100.64.0.0/10 (CGNAT)
+                || a == 127                        // 127.0.0.0/8
+                || (a == 169 && c == 254)          // 169.254.0.0/16 (link-local / cloud metadata)
+                || (a == 172 && c >= 16 && c <= 31)// 172.16.0.0/12
+                || (a == 192 && c == 168)          // 192.168.0.0/16
+                || a >= 224;                       // 224.0.0.0/4 multicast & 240.0.0.0/4 reserved
     }
 }

@@ -3,9 +3,12 @@ package com.agileorganizer.project;
 import com.agileorganizer.calendar.CalendarService;
 import com.agileorganizer.chat.ExternalChatWebhookService;
 import com.agileorganizer.exception.BusinessException;
+import com.agileorganizer.media.ItemAttachmentRepository;
+import com.agileorganizer.media.StorageService;
 import com.agileorganizer.project.dto.CreateProjectRequest;
 import com.agileorganizer.project.dto.ProjectResponse;
 import com.agileorganizer.project.dto.UpdateProjectSettingsRequest;
+import com.agileorganizer.realtime.RealtimeHub;
 import com.agileorganizer.security.TeamAccessGuard;
 import com.agileorganizer.sprint.Sprint;
 import com.agileorganizer.sprint.SprintRepository;
@@ -16,10 +19,13 @@ import com.agileorganizer.team.TeamService;
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
+import org.springframework.transaction.support.TransactionSynchronization;
+import org.springframework.transaction.support.TransactionSynchronizationManager;
 
 import java.text.Normalizer;
 import java.time.LocalDate;
 import java.time.ZoneOffset;
+import java.util.List;
 import java.util.Locale;
 import java.util.UUID;
 
@@ -32,19 +38,28 @@ public class ProjectService {
     private final SprintRepository sprintRepository;
     private final CalendarService calendarService;
     private final ExternalChatWebhookService externalChatWebhookService;
+    private final ItemAttachmentRepository attachmentRepository;
+    private final StorageService storageService;
+    private final RealtimeHub realtimeHub;
 
     public ProjectService(ProjectRepository projectRepository,
                           TeamAccessGuard teamAccessGuard,
                           TeamService teamService,
                           SprintRepository sprintRepository,
                           CalendarService calendarService,
-                          ExternalChatWebhookService externalChatWebhookService) {
+                          ExternalChatWebhookService externalChatWebhookService,
+                          ItemAttachmentRepository attachmentRepository,
+                          StorageService storageService,
+                          RealtimeHub realtimeHub) {
         this.projectRepository = projectRepository;
         this.teamAccessGuard = teamAccessGuard;
         this.teamService = teamService;
         this.sprintRepository = sprintRepository;
         this.calendarService = calendarService;
         this.externalChatWebhookService = externalChatWebhookService;
+        this.attachmentRepository = attachmentRepository;
+        this.storageService = storageService;
+        this.realtimeHub = realtimeHub;
     }
 
     @Transactional
@@ -137,7 +152,32 @@ public class ProjectService {
     public void deleteProject(UUID projectId, UUID userId) {
         TeamAccessGuard.ProjectContext ctx = teamAccessGuard.requireProjectRole(
                 projectId, userId, TeamRole.OWNER);
-        projectRepository.delete(ctx.project());
+        Project project = ctx.project();
+        String logoKey = storageService.extractKeyFromUrl(project.getLogoUrl());
+        String bannerKey = storageService.extractKeyFromUrl(project.getBannerUrl());
+        List<String> attachmentKeys = attachmentRepository.findStorageKeysByProjectId(projectId);
+
+        projectRepository.delete(project);
+        projectRepository.flush();
+
+        Runnable cleanup = () -> {
+            realtimeHub.disconnectProject(projectId);
+            storageService.deleteBrandingQuietly(logoKey);
+            storageService.deleteBrandingQuietly(bannerKey);
+            for (String key : attachmentKeys) {
+                storageService.deleteQuietly(key);
+            }
+        };
+        if (TransactionSynchronizationManager.isSynchronizationActive()) {
+            TransactionSynchronizationManager.registerSynchronization(new TransactionSynchronization() {
+                @Override
+                public void afterCommit() {
+                    cleanup.run();
+                }
+            });
+        } else {
+            cleanup.run();
+        }
     }
 
     private String resolveProjectKey(String requestedKey, String name) {

@@ -1,6 +1,7 @@
 package com.agileorganizer.audit;
 
 import com.agileorganizer.audit.dto.AuditLogResponse;
+import com.agileorganizer.audit.dto.DailyStandupResponse;
 import com.agileorganizer.exception.BusinessException;
 import com.agileorganizer.item.BacklogItem;
 import com.agileorganizer.item.BacklogItemRepository;
@@ -24,13 +25,16 @@ public class ActivityController {
     private final AuditLogRepository auditLogRepository;
     private final BacklogItemRepository backlogItemRepository;
     private final TeamAccessGuard teamAccessGuard;
+    private final DailyStandupService dailyStandupService;
 
     public ActivityController(AuditLogRepository auditLogRepository,
                               BacklogItemRepository backlogItemRepository,
-                              TeamAccessGuard teamAccessGuard) {
+                              TeamAccessGuard teamAccessGuard,
+                              DailyStandupService dailyStandupService) {
         this.auditLogRepository = auditLogRepository;
         this.backlogItemRepository = backlogItemRepository;
         this.teamAccessGuard = teamAccessGuard;
+        this.dailyStandupService = dailyStandupService;
     }
 
     @GetMapping("/api/projects/{projectId}/activity")
@@ -66,5 +70,13 @@ public class ActivityController {
                 .stream()
                 .map(AuditLogResponse::from)
                 .toList();
+    }
+
+    @GetMapping("/api/projects/{projectId}/daily-standup")
+    public DailyStandupResponse getDailyStandup(
+            @PathVariable UUID projectId,
+            @RequestParam(defaultValue = "me") String scope,
+            @AuthenticationPrincipal AuthenticatedUser principal) {
+        return dailyStandupService.generate(projectId, principal.id(), scope);
     }
 }

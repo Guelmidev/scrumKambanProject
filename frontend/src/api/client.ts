@@ -50,6 +50,14 @@ export function parseApiError(status: number, body: unknown): ApiError {
   }
 
   if (status === 403) {
+    if (typeof body === 'string' && body.toLowerCase().includes('invalid cors request')) {
+      return new ApiError(
+        403,
+        'CORS_REJECTED',
+        'El servidor rechazó la solicitud por origen no permitido (CORS).',
+        'Accede usando la URL configurada o añade este origen a la configuración CORS del backend.'
+      );
+    }
     return new ApiError(
       403,
       'FORBIDDEN',
@@ -120,7 +128,15 @@ export async function apiRequest<T>(path: string, options: ApiRequestOptions = {
   } else {
     try {
       const text = await response.text();
-      parsedBody = text ? JSON.parse(text) : null;
+      if (!text) {
+        parsedBody = null;
+      } else {
+        try {
+          parsedBody = JSON.parse(text);
+        } catch {
+          parsedBody = text;
+        }
+      }
     } catch {
       parsedBody = null;
     }

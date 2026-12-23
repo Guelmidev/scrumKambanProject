@@ -61,6 +61,11 @@ public class NotificationService {
         return NotificationResponse.from(notificationRepository.save(notification));
     }
 
+    @Transactional
+    public int markAllAsRead(UUID userId) {
+        return notificationRepository.markAllAsReadForUser(userId);
+    }
+
     private String truncate(String value, int maxLen) {
         if (value == null) {
             return "";

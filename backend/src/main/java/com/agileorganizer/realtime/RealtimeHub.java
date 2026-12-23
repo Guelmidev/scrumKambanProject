@@ -26,11 +26,18 @@ public class RealtimeHub {
         emitter.onError(ex -> cleanup.run());
 
         try {
-            emitter.send(SseEmitter.event()
-                    .name("connected")
-                    .data(Map.of("ts", Instant.now().toString())));
+            synchronized (sub) {
+                emitter.send(SseEmitter.event()
+                        .name("connected")
+                        .data(Map.of("ts", Instant.now().toString())));
+            }
         } catch (IOException ex) {
             cleanup.run();
+            try {
+                emitter.completeWithError(ex);
+            } catch (Exception ignored) {
+                // ignore secondary completion error
+            }
         }
         return emitter;
     }
@@ -56,15 +63,55 @@ public class RealtimeHub {
         sendMatching(sub -> targetSet.contains(sub.userId()), eventName, payload);
     }
 
+    public void disconnectUserFromTeam(UUID userId, UUID teamId, Collection<UUID> projectIds) {
+        if (userId == null) return;
+        Set<UUID> projectSet = projectIds != null ? new HashSet<>(projectIds) : Set.of();
+        disconnectMatching(sub -> userId.equals(sub.userId())
+                && ((teamId != null && teamId.equals(sub.teamId()))
+                || (sub.projectId() != null && projectSet.contains(sub.projectId()))));
+    }
+
+    public void disconnectTeam(UUID teamId, Collection<UUID> projectIds) {
+        Set<UUID> projectSet = projectIds != null ? new HashSet<>(projectIds) : Set.of();
+        disconnectMatching(sub -> (teamId != null && teamId.equals(sub.teamId()))
+                || (sub.projectId() != null && projectSet.contains(sub.projectId())));
+    }
+
+    public void disconnectProject(UUID projectId) {
+        if (projectId == null) return;
+        disconnectMatching(sub -> projectId.equals(sub.projectId()));
+    }
+
+    private void disconnectMatching(java.util.function.Predicate<ClientSubscription> matcher) {
+        for (ClientSubscription sub : subscriptions) {
+            if (!matcher.test(sub)) continue;
+            subscriptions.remove(sub);
+            try {
+                synchronized (sub) {
+                    sub.emitter().complete();
+                }
+            } catch (Exception ignored) {
+                // ignore completion error
+            }
+        }
+    }
+
     private void sendMatching(java.util.function.Predicate<ClientSubscription> matcher,
                               String eventName,
                               Object payload) {
         for (ClientSubscription sub : subscriptions) {
             if (!matcher.test(sub)) continue;
             try {
-                sub.emitter().send(SseEmitter.event().name(eventName).data(payload));
+                synchronized (sub) {
+                    sub.emitter().send(SseEmitter.event().name(eventName).data(payload));
+                }
             } catch (Exception ex) {
                 subscriptions.remove(sub);
+                try {
+                    sub.emitter().completeWithError(ex);
+                } catch (Exception ignored) {
+                    // ignore secondary completion error
+                }
             }
         }
     }

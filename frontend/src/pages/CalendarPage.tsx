@@ -24,6 +24,7 @@ import { useWorkspace } from '../context/WorkspaceContext';
 import { useToast } from '../components/ToastProvider';
 import { TaskDetailDrawer } from '../components/TaskDetailDrawer';
 import {
+  canManageItems,
   EVENT_TYPE_LABELS,
   formatLocalTime,
   RECURRENCE_LABELS,
@@ -89,22 +90,22 @@ function isEntryOnDay(entry: CalendarEntry, day: Date): boolean {
 }
 
 function getEntryClasses(entry: CalendarEntry): string {
-  const doneClass = entry.itemStatus === 'DONE' ? ' opacity-55 line-through' : '';
+  const doneClass = entry.itemStatus === 'DONE' ? ' opacity-75 line-through' : '';
 
   if (entry.kind === 'EVENT') {
-    return `border-accent/40 bg-accent/15 text-accent dark:border-accent/50 dark:bg-accent/25 dark:text-[#E5CBE0]${doneClass}`;
+    return `border-accent/40 bg-accent/15 text-accent dark:border-accent/55 dark:bg-accent/30 dark:text-[#F0DAEB]${doneClass}`;
   }
   if (entry.isBlocked) {
-    return `border-red-300 bg-red-50 text-red-900 dark:border-red-900/70 dark:bg-red-950/40 dark:text-red-200${doneClass}`;
+    return `border-red-300 bg-red-50 text-red-900 dark:border-red-800/80 dark:bg-red-950/70 dark:text-red-100${doneClass}`;
   }
   if (entry.itemType === 'STORY') {
-    return `border-sky-300 bg-sky-50 text-sky-900 dark:border-sky-900/70 dark:bg-sky-950/40 dark:text-sky-200${doneClass}`;
+    return `border-sky-300 bg-sky-50 text-sky-900 dark:border-sky-800/80 dark:bg-sky-950/70 dark:text-sky-100${doneClass}`;
   }
   if (entry.itemType === 'BUG') {
-    return `border-amber-300 bg-amber-50 text-amber-900 dark:border-amber-900/70 dark:bg-amber-950/40 dark:text-amber-200${doneClass}`;
+    return `border-amber-300 bg-amber-50 text-amber-900 dark:border-amber-800/80 dark:bg-amber-950/70 dark:text-amber-100${doneClass}`;
   }
   // TASK (pizarra)
-  return `border-slate-300 bg-slate-100 text-slate-800 dark:border-zinc-700 dark:bg-zinc-800/80 dark:text-zinc-200${doneClass}`;
+  return `border-slate-300 bg-slate-100 text-slate-800 dark:border-zinc-600 dark:bg-zinc-800 dark:text-zinc-100${doneClass}`;
 }
 
 function getRangeForView(anchor: Date, view: CalendarView): { from: Date; to: Date; days: Date[] } {
@@ -145,7 +146,7 @@ function makeInstanceKey(entry: CalendarEntry): string {
 
 export function CalendarPage() {
   const { user } = useAuth();
-  const { selectedTeam, selectedProject, loadingProject, openModal } = useWorkspace();
+  const { teams, selectedTeam, selectedProject, loadingProject, openModal } = useWorkspace();
   const { showError, showSuccess, showUndo } = useToast();
 
   const [view, setView] = useState<CalendarView>('week');
@@ -167,11 +168,11 @@ export function CalendarPage() {
     return () => window.clearInterval(timer);
   }, []);
 
-  // Scroll week/day grid to 08:00 on mount / view change
+  // Scroll week/day grid to 08:00 with slight top padding so the label is not clipped
   const gridScrollRef = useRef<HTMLDivElement>(null);
   useEffect(() => {
     if ((view === 'week' || view === 'day') && gridScrollRef.current) {
-      gridScrollRef.current.scrollTop = 8 * HOUR_HEIGHT;
+      gridScrollRef.current.scrollTop = Math.max(0, 8 * HOUR_HEIGHT - 16);
     }
   }, [view]);
 
@@ -200,10 +201,14 @@ export function CalendarPage() {
 
   const range = useMemo(() => getRangeForView(anchor, view), [anchor, view]);
 
+  const loadReqIdRef = useRef(0);
+
   const loadCalendar = useCallback(async () => {
+    const reqId = ++loadReqIdRef.current;
     if (!selectedProject?.id) {
       setEntries([]);
       setSprints([]);
+      setLoading(false);
       return;
     }
     setLoading(true);
@@ -218,12 +223,16 @@ export function CalendarPage() {
           ? sprintApi.listSprints(selectedProject.id)
           : Promise.resolve([]),
       ]);
+      if (reqId !== loadReqIdRef.current) return;
       setEntries(cal.items);
       setSprints(sprintList);
     } catch (err) {
+      if (reqId !== loadReqIdRef.current) return;
       showError(err, 'No se pudo cargar el calendario.');
     } finally {
-      setLoading(false);
+      if (reqId === loadReqIdRef.current) {
+        setLoading(false);
+      }
     }
   }, [selectedProject?.id, selectedProject?.methodology, range.from, range.to, showError]);
 
@@ -298,13 +307,17 @@ export function CalendarPage() {
     setEvStart(toDateTimeLocalInput(entry.startAt));
     setEvEnd(toDateTimeLocalInput(entry.endAt));
     setEvRecurrence(entry.recurrenceRule ?? 'NONE');
-    setEvRecurrenceUntil('');
+    setEvRecurrenceUntil(entry.recurrenceUntil ?? '');
     setEventModalOpen(true);
   };
 
   const handleSaveEvent = async (e: FormEvent) => {
     e.preventDefault();
     if (!selectedProject || !evTitle.trim() || !evStart || !evEnd) return;
+    if (new Date(evEnd).getTime() <= new Date(evStart).getTime()) {
+      showError(new Error('La fecha de fin debe ser posterior a la fecha de inicio.'));
+      return;
+    }
     setSavingEvent(true);
     try {
       const startIso = new Date(evStart).toISOString();
@@ -357,7 +370,6 @@ export function CalendarPage() {
   // Persist moved/resized entry
   const persistEntryDates = useCallback(
     async (entry: CalendarEntry, nextStart: Date, nextEnd: Date) => {
-      const prevEntries = entries;
       const targetKey = makeInstanceKey(entry);
       const nextStartIso = nextStart.toISOString();
       const nextEndIso = nextEnd.toISOString();
@@ -385,12 +397,12 @@ export function CalendarPage() {
         }
         await loadCalendar();
       } catch (err) {
-        // Revert visual state on failure
-        setEntries(prevEntries);
+        // Reload authoritative state so concurrent moves are never overwritten
+        await loadCalendar();
         showError(err, 'No se pudo reprogramar este elemento.');
       }
     },
-    [entries, loadCalendar, showError]
+    [loadCalendar, showError]
   );
 
   const handleDropOnDay = (targetDay: Date) => {
@@ -548,7 +560,19 @@ export function CalendarPage() {
     );
   }
 
-  const members = selectedTeam?.members ?? [];
+  const members =
+    teams.find((t) => t.id === selectedProject.teamId)?.members ??
+    selectedTeam?.members ??
+    [];
+  const canManageCalendar = canManageItems(selectedProject.myRole);
+  const closedSprintIds = new Set(sprints.filter((s) => s.status === 'CLOSED').map((s) => s.id));
+  const canDragEntry = (entry: CalendarEntry): boolean => {
+    if (entry.kind === 'EVENT') {
+      return canManageCalendar || entry.eventType === 'CUSTOM';
+    }
+    const inClosed = Boolean(entry.sprintId && closedSprintIds.has(entry.sprintId));
+    return canManageCalendar && !inClosed;
+  };
   const currentTimeTopPx = (now.getHours() + now.getMinutes() / 60) * HOUR_HEIGHT;
 
   return (
@@ -766,12 +790,15 @@ export function CalendarPage() {
                       </div>
                     ))}
 
-                    {dayEntries.slice(0, 3).map((entry) => (
+                    {dayEntries.slice(0, 3).map((entry) => {
+                      const entryDraggable = canDragEntry(entry);
+                      return (
                       <button
                         key={makeInstanceKey(entry)}
                         type="button"
-                        draggable
+                        draggable={entryDraggable}
                         onDragStart={() => {
+                          if (!entryDraggable) return;
                           draggedEntryRef.current = entry;
                         }}
                         onClick={() => {
@@ -791,7 +818,8 @@ export function CalendarPage() {
                           {entry.title}
                         </span>
                       </button>
-                    ))}
+                      );
+                    })}
 
                     {dayEntries.length > 3 && (
                       <button
@@ -857,12 +885,15 @@ export function CalendarPage() {
                       </div>
                     ))}
 
-                    {allDayEntries.slice(0, 3).map((entry) => (
+                    {allDayEntries.slice(0, 3).map((entry) => {
+                      const entryDraggable = canDragEntry(entry);
+                      return (
                       <button
                         key={makeInstanceKey(entry)}
                         type="button"
-                        draggable
+                        draggable={entryDraggable}
                         onDragStart={() => {
+                          if (!entryDraggable) return;
                           draggedEntryRef.current = entry;
                         }}
                         onClick={() => setQuickEntry(entry)}
@@ -873,7 +904,8 @@ export function CalendarPage() {
                           {entry.title}
                         </span>
                       </button>
-                    ))}
+                      );
+                    })}
                     {allDayEntries.length > 3 && (
                       <div className="text-center text-[10px] text-text-secondary">
                         +{allDayEntries.length - 3} todo el día
@@ -896,7 +928,7 @@ export function CalendarPage() {
                     className="relative pr-2 text-right text-[10px] tabular-nums text-text-secondary"
                     style={{ height: `${HOUR_HEIGHT}px` }}
                   >
-                    <span className="relative -top-2">
+                    <span className={h === 0 ? 'relative top-0.5' : 'relative -top-2'}>
                       {String(h).padStart(2, '0')}:00
                     </span>
                   </div>
@@ -959,16 +991,19 @@ export function CalendarPage() {
                         const topPx = (startMin / 60) * HOUR_HEIGHT;
                         const heightPx = Math.max(22, (finalDurationMin / 60) * HOUR_HEIGHT);
 
+                        const entryDraggable = canDragEntry(entry);
+
                         return (
                           <div
                             key={key}
-                            draggable
+                            draggable={entryDraggable}
                             onDragStart={() => {
+                              if (!entryDraggable) return;
                               draggedEntryRef.current = entry;
                             }}
                             onClick={() => {
                               if (entry.kind === 'EVENT') openEditEvent(entry);
-                              else setActiveItemId(entry.sourceId);
+                              else setQuickEntry(entry);
                             }}
                             style={{ top: `${topPx}px`, height: `${heightPx}px` }}
                             className={`group absolute left-1 right-1 z-10 flex flex-col overflow-hidden rounded-md border px-2 py-1 text-[11px] leading-tight cursor-pointer select-none ${getEntryClasses(entry)}`}
@@ -992,12 +1027,14 @@ export function CalendarPage() {
                             )}
 
                             {/* Handle de redimensionado */}
-                            <div
-                              onPointerDown={(e) => startResize(e, entry)}
-                              onClick={(e) => e.stopPropagation()}
-                              title="Arrastra para cambiar duración"
-                              className="absolute bottom-0 left-0 right-0 h-2 cursor-ns-resize opacity-0 transition-opacity hover:bg-black/10 group-hover:opacity-100"
-                            />
+                            {entryDraggable && (
+                              <div
+                                onPointerDown={(e) => startResize(e, entry)}
+                                onClick={(e) => e.stopPropagation()}
+                                title="Arrastra para cambiar duración"
+                                className="absolute bottom-0 left-0 right-0 h-2 cursor-ns-resize opacity-0 transition-opacity hover:bg-black/10 group-hover:opacity-100"
+                              />
+                            )}
                           </div>
                         );
                       })}
@@ -1251,46 +1288,61 @@ export function CalendarPage() {
                   <ExternalLink className="h-3 w-3 opacity-70" />
                 </a>
               )}
-              {quickEntry.itemStatus === 'IN_REVIEW' && (
-                <>
-                  <button
-                    type="button"
-                    onClick={async () => {
-                      const entry = quickEntry;
-                      setQuickEntry(null);
-                      try {
-                        await itemApi.transitionItem(entry.sourceId, { targetStatus: 'IN_PROGRESS' });
-                        await loadCalendar();
-                        showSuccess('Se solicitaron cambios.');
-                      } catch (err) {
-                        showError(err, 'No se pudo actualizar la tarea.');
-                      }
-                    }}
-                    className="inline-flex items-center gap-1 rounded-md border border-border-subtle bg-surface px-2.5 py-1.5 text-xs font-medium text-text-primary hover:bg-app cursor-pointer"
-                  >
-                    <RotateCcw className="h-3 w-3" />
-                    Pedir cambios
-                  </button>
-                  <button
-                    type="button"
-                    onClick={async () => {
-                      const entry = quickEntry;
-                      setQuickEntry(null);
-                      try {
-                        await itemApi.transitionItem(entry.sourceId, { targetStatus: 'DONE' });
-                        await loadCalendar();
-                        showSuccess('Tarea aprobada.');
-                      } catch (err) {
-                        showError(err, 'No se pudo aprobar la tarea.');
-                      }
-                    }}
-                    className="inline-flex items-center gap-1 rounded-md bg-accent px-2.5 py-1.5 text-xs font-medium text-white hover:bg-accent-hover cursor-pointer"
-                  >
-                    <Check className="h-3 w-3" />
-                    Aprobar
-                  </button>
-                </>
-              )}
+              {quickEntry.itemStatus === 'IN_REVIEW' && (() => {
+                const canModerate =
+                  selectedProject.myRole === 'OWNER' ||
+                  selectedProject.myRole === 'PO' ||
+                  selectedProject.myRole === 'SM';
+                const canApprove =
+                  selectedProject.approvalMode === 'PEER_REVIEW'
+                    ? !quickEntry.assigneeId || quickEntry.assigneeId !== user?.id
+                    : canModerate;
+                const canRequestChanges = selectedProject.myRole !== 'PO';
+                return (
+                  <>
+                    {canRequestChanges && (
+                      <button
+                        type="button"
+                        onClick={async () => {
+                          const entry = quickEntry;
+                          setQuickEntry(null);
+                          try {
+                            await itemApi.transitionItem(entry.sourceId, { targetStatus: 'IN_PROGRESS' });
+                            await loadCalendar();
+                            showSuccess('Se solicitaron cambios.');
+                          } catch (err) {
+                            showError(err, 'No se pudo actualizar la tarea.');
+                          }
+                        }}
+                        className="inline-flex items-center gap-1 rounded-md border border-border-subtle bg-surface px-2.5 py-1.5 text-xs font-medium text-text-primary hover:bg-app cursor-pointer"
+                      >
+                        <RotateCcw className="h-3 w-3" />
+                        Pedir cambios
+                      </button>
+                    )}
+                    {canApprove && (
+                      <button
+                        type="button"
+                        onClick={async () => {
+                          const entry = quickEntry;
+                          setQuickEntry(null);
+                          try {
+                            await itemApi.transitionItem(entry.sourceId, { targetStatus: 'DONE' });
+                            await loadCalendar();
+                            showSuccess('Tarea aprobada.');
+                          } catch (err) {
+                            showError(err, 'No se pudo aprobar la tarea.');
+                          }
+                        }}
+                        className="inline-flex items-center gap-1 rounded-md bg-accent px-2.5 py-1.5 text-xs font-medium text-white hover:bg-accent-hover cursor-pointer"
+                      >
+                        <Check className="h-3 w-3" />
+                        Aprobar
+                      </button>
+                    )}
+                  </>
+                );
+              })()}
               <button
                 type="button"
                 onClick={() => {

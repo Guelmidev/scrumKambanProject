@@ -347,6 +347,7 @@ export interface CreateItemRequest {
   status?: ItemStatus;
   priority?: Priority;
   storyPoints?: number | null;
+  clearStoryPoints?: boolean;
   keywords?: string[];
   assigneeId?: string | null;
   sprintId?: string | null;
@@ -361,6 +362,7 @@ export interface UpdateItemRequest {
   type?: ItemType;
   priority?: Priority;
   storyPoints?: number | null;
+  clearStoryPoints?: boolean;
   keywords?: string[];
   assigneeId?: string | null;
   unassign?: boolean;
@@ -450,6 +452,13 @@ export interface CreateSprintRequest {
   endDate: string;
 }
 
+export interface UpdateSprintRequest {
+  name?: string;
+  goal?: string;
+  startDate?: string;
+  endDate?: string;
+}
+
 export interface CloseSprintRequest {
   carryOverTarget: CarryOverTarget;
   nextSprintId?: string;
@@ -489,6 +498,7 @@ export interface CalendarEntry {
   startAt: string;
   endAt: string;
   recurrenceRule: RecurrenceRule | null;
+  recurrenceUntil?: string | null;
   color: string | null;
   latestCommitUrl: string | null;
   hasSuggestedCommits: boolean;
@@ -572,4 +582,25 @@ export interface NotificationItem {
   targetUrl: string | null;
   isRead: boolean;
   createdAt: string;
+}
+
+export interface StandupItemSummary {
+  id: string;
+  itemKey: string;
+  title: string;
+  status: string;
+  assigneeName: string | null;
+  blockReason: string | null;
+}
+
+export interface DailyStandupResponse {
+  projectId: string;
+  projectName: string;
+  scope: 'me' | 'team';
+  authorName: string;
+  generatedAt: string;
+  yesterday: StandupItemSummary[];
+  today: StandupItemSummary[];
+  blockers: StandupItemSummary[];
+  markdown: string;
 }

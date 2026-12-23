@@ -77,6 +77,105 @@ public class SprintService {
     }
 
     @Transactional
+    public SprintResponse updateSprint(UUID sprintId, UUID userId, UpdateSprintRequest request) {
+        Sprint sprint = findSprintOrThrow(sprintId);
+        teamAccessGuard.requireProjectRole(sprint.getProject().getId(), userId, TeamRole.OWNER, TeamRole.SM);
+
+        if (sprint.getStatus() == SprintStatus.CLOSED) {
+            throw new BusinessException(
+                    HttpStatus.CONFLICT,
+                    "SPRINT_CLOSED_IMMUTABLE",
+                    "Un sprint cerrado es inmutable y no puede modificarse.",
+                    "Crea un nuevo sprint planificado para la siguiente iteración."
+            );
+        }
+
+        if (request.name() != null) {
+            String trimmedName = request.name().trim();
+            if (trimmedName.isEmpty()) {
+                throw new BusinessException(
+                        HttpStatus.BAD_REQUEST,
+                        "VALIDATION_ERROR",
+                        "El nombre del sprint no puede estar vacío.",
+                        "Introduce un nombre válido para el sprint."
+                );
+            }
+            sprint.setName(trimmedName);
+        }
+        if (request.goal() != null) {
+            String trimmedGoal = request.goal().trim();
+            if (sprint.getStatus() == SprintStatus.ACTIVE && trimmedGoal.isEmpty()) {
+                throw new BusinessException(
+                        HttpStatus.BAD_REQUEST,
+                        "VALIDATION_ERROR",
+                        "El objetivo de un sprint activo no puede quedar vacío.",
+                        "Mantén un objetivo claro para el sprint en curso."
+                );
+            }
+            sprint.setGoal(trimmedGoal.isEmpty() ? null : trimmedGoal);
+        }
+        if (sprint.getStatus() == SprintStatus.ACTIVE) {
+            if ((request.startDate() != null && !request.startDate().equals(sprint.getStartDate()))
+                    || (request.endDate() != null && !request.endDate().equals(sprint.getEndDate()))) {
+                throw new BusinessException(
+                        HttpStatus.CONFLICT,
+                        "SPRINT_ACTIVE_DATES_IMMUTABLE",
+                        "Las fechas de un sprint activo no pueden modificarse.",
+                        "Ajusta la planificación en el próximo sprint o cierra el sprint actual."
+                );
+            }
+        } else {
+            if (request.startDate() != null) {
+                sprint.setStartDate(request.startDate());
+            }
+            if (request.endDate() != null) {
+                sprint.setEndDate(request.endDate());
+            }
+        }
+        if (sprint.getStartDate() != null && sprint.getEndDate() != null
+                && !sprint.getEndDate().isAfter(sprint.getStartDate())) {
+            throw new BusinessException(
+                    HttpStatus.BAD_REQUEST,
+                    "VALIDATION_ERROR",
+                    "La fecha de fin debe ser posterior a la fecha de inicio.",
+                    "Ajusta las fechas del sprint para que el fin sea posterior al inicio."
+            );
+        }
+
+        return SprintResponse.from(sprintRepository.saveAndFlush(sprint));
+    }
+
+    @Transactional
+    public void deleteSprint(UUID sprintId, UUID userId) {
+        Sprint sprint = findSprintOrThrow(sprintId);
+        TeamAccessGuard.ProjectContext ctx = teamAccessGuard.requireProjectRole(
+                sprint.getProject().getId(), userId, TeamRole.OWNER, TeamRole.SM);
+
+        if (sprint.getStatus() != SprintStatus.PLANNED) {
+            throw new BusinessException(
+                    HttpStatus.CONFLICT,
+                    "INVALID_TRANSITION",
+                    "Solo se pueden eliminar sprints en estado Planificado.",
+                    "Cierra el sprint si está activo o mantén el histórico si ya está cerrado."
+            );
+        }
+
+        List<BacklogItem> sprintItems = backlogItemRepository.findByProjectIdAndSprintId(
+                ctx.project().getId(), sprint.getId());
+        Instant now = Instant.now();
+        for (BacklogItem item : sprintItems) {
+            item.setSprintId(null);
+            item.setAddedAfterSprintStart(false);
+            if (item.getDeletedAt() == null && item.getStatus() != ItemStatus.BACKLOG) {
+                item.setStatus(ItemStatus.BACKLOG);
+                item.setStatusChangedAt(now);
+            }
+            backlogItemRepository.save(item);
+        }
+        sprintRepository.delete(sprint);
+    }
+
+    @Transactional
     public SprintResponse startSprint(UUID sprintId, UUID userId) {
         Sprint sprint = findSprintOrThrow(sprintId);
         TeamAccessGuard.ProjectContext ctx = teamAccessGuard.requireProjectRole(
@@ -202,6 +301,9 @@ public class SprintService {
                     ItemStatus oldStatus = item.getStatus();
                     item.setSprintId(null);
                     item.setStatus(ItemStatus.BACKLOG);
+                    if (oldStatus != ItemStatus.BACKLOG) {
+                        item.setStatusChangedAt(Instant.now());
+                    }
                     item.setAddedAfterSprintStart(false);
                     backlogItemRepository.save(item);
                     auditLogService.log(project, item, oldSprint, actor, "sprintId",
@@ -245,6 +347,7 @@ public class SprintService {
                     item.setAddedAfterSprintStart(false);
                     if (item.getStatus() != ItemStatus.TODO) {
                         item.setStatus(ItemStatus.TODO);
+                        item.setStatusChangedAt(Instant.now());
                     }
                     backlogItemRepository.save(item);
                     auditLogService.log(project, item, oldSprint, actor, "sprintId",
@@ -310,7 +413,7 @@ public class SprintService {
         Project project = ctx.project();
         User actor = ctx.membership().getUser();
 
-        RetrospectiveNote note = retrospectiveNoteRepository.findById(noteId)
+        RetrospectiveNote note = retrospectiveNoteRepository.findByIdForUpdate(noteId)
                 .filter(n -> n.getSprint().getId().equals(sprintId))
                 .orElseThrow(() -> new BusinessException(
                         HttpStatus.NOT_FOUND,
@@ -335,9 +438,17 @@ public class SprintService {
             return RetroNoteResponse.from(note, existingKey);
         }
 
-        int nextSeq = project.getItemSequence() + 1;
-        project.setItemSequence(nextSeq);
-        projectRepository.save(project);
+        Project lockedProject = projectRepository.findByIdForUpdate(project.getId())
+                .orElseThrow(() -> new BusinessException(
+                        HttpStatus.NOT_FOUND,
+                        "RESOURCE_NOT_FOUND",
+                        "Proyecto no encontrado.",
+                        "Verifica que el proyecto exista o recarga la página."
+                ));
+        int nextSeq = lockedProject.getItemSequence() + 1;
+        lockedProject.setItemSequence(nextSeq);
+        projectRepository.save(lockedProject);
+        project = lockedProject;
 
         String title = note.getContent().trim();
         if (title.length() > 200) {

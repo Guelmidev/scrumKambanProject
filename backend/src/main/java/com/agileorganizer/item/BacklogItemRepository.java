@@ -1,7 +1,9 @@
 package com.agileorganizer.item;
 
+import jakarta.persistence.LockModeType;
 import org.springframework.data.jpa.repository.JpaRepository;
 import org.springframework.data.jpa.repository.JpaSpecificationExecutor;
+import org.springframework.data.jpa.repository.Lock;
 import org.springframework.data.jpa.repository.Modifying;
 import org.springframework.data.jpa.repository.Query;
 import org.springframework.data.repository.query.Param;
@@ -14,9 +16,17 @@ public interface BacklogItemRepository extends JpaRepository<BacklogItem, UUID>,
 
     Optional<BacklogItem> findByIdAndDeletedAtIsNull(UUID id);
 
+    @Lock(LockModeType.PESSIMISTIC_WRITE)
+    @Query("SELECT b FROM BacklogItem b WHERE b.id = :id AND b.deletedAt IS NULL")
+    Optional<BacklogItem> findByIdAndDeletedAtIsNullForUpdate(@Param("id") UUID id);
+
+    List<BacklogItem> findByProjectId(UUID projectId);
+
     List<BacklogItem> findByProjectIdAndDeletedAtIsNullOrderByPositionAscCreatedAtAsc(UUID projectId);
 
     List<BacklogItem> findByProjectIdAndSprintIdAndDeletedAtIsNull(UUID projectId, UUID sprintId);
+
+    List<BacklogItem> findByProjectIdAndSprintId(UUID projectId, UUID sprintId);
 
     List<BacklogItem> findByProjectIdAndStatusAndDeletedAtIsNull(UUID projectId, ItemStatus status);
 

@@ -1,3 +1,5 @@
 app:
   demo:
     enabled: true
+  cors:
+    allow-local-network: true

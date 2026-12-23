@@ -5,6 +5,7 @@ import com.agileorganizer.github.dto.GitHubDryRunResponse;
 import com.agileorganizer.item.dto.BacklogItemResponse;
 import com.agileorganizer.security.AuthenticatedUser;
 import jakarta.validation.Valid;
+import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.http.ResponseEntity;
 import org.springframework.security.core.annotation.AuthenticationPrincipal;
 import org.springframework.web.bind.annotation.*;
@@ -17,9 +18,12 @@ import java.util.UUID;
 public class GitHubWebhookController {
 
     private final GitHubWebhookService webhookService;
+    private final GitHubCommitLinkRepository commitLinkRepository;
 
-    public GitHubWebhookController(GitHubWebhookService webhookService) {
+    public GitHubWebhookController(GitHubWebhookService webhookService,
+                                   GitHubCommitLinkRepository commitLinkRepository) {
         this.webhookService = webhookService;
+        this.commitLinkRepository = commitLinkRepository;
     }
 
     @PostMapping("/api/webhooks/github/{projectId}")
@@ -29,8 +33,15 @@ public class GitHubWebhookController {
             @RequestHeader(value = "X-GitHub-Delivery", required = false) String deliveryId,
             @RequestHeader(value = "X-Hub-Signature-256", required = false) String signature,
             @RequestBody(required = false) byte[] rawBody) {
-        Map<String, Object> result = webhookService.processWebhook(projectId, eventType, deliveryId, signature, rawBody);
-        return ResponseEntity.ok(result);
+        try {
+            Map<String, Object> result = webhookService.processWebhook(projectId, eventType, deliveryId, signature, rawBody);
+            return ResponseEntity.ok(result);
+        } catch (DataIntegrityViolationException ex) {
+            if (deliveryId != null && !deliveryId.isBlank() && commitLinkRepository.existsByDeliveryId(deliveryId)) {
+                return ResponseEntity.ok(Map.of("status", "duplicate", "deliveryId", deliveryId));
+            }
+            throw ex;
+        }
     }
 
     @PostMapping("/api/items/{id}/commits/{linkId}/confirm")

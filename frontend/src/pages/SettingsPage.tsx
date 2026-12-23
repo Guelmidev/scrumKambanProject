@@ -86,6 +86,8 @@ export function SettingsPage() {
     setGithubRepoUrl(selectedProject.githubRepoUrl ?? '');
     setGithubWebhookSecret('');
     setChatWebhookUrl(selectedProject.chatWebhookUrl ?? '');
+    setDryRunResult(null);
+    setImportSummary(null);
 
     let active = true;
     setLoadingDeliveries(true);
@@ -149,16 +151,25 @@ export function SettingsPage() {
   const handleSave = async (e: FormEvent) => {
     e.preventDefault();
     if (!canEdit) return;
+    const wipProg = Number(wipInProgressLimit);
+    const wipRev = Number(wipReviewLimit);
+    if (
+      methodology !== 'SIMPLE' &&
+      (!Number.isInteger(wipProg) || wipProg < 1 || !Number.isInteger(wipRev) || wipRev < 1)
+    ) {
+      showError(new Error('Los límites WIP deben ser números enteros mayores o iguales a 1.'));
+      return;
+    }
     setSaving(true);
     try {
       const updated = await projectApi.updateSettings(selectedProject.id, {
         methodology,
-        wipInProgressLimit: Math.max(1, Number(wipInProgressLimit) || 1),
-        wipReviewLimit: Math.max(1, Number(wipReviewLimit) || 1),
+        wipInProgressLimit: methodology !== 'SIMPLE' ? wipProg : undefined,
+        wipReviewLimit: methodology !== 'SIMPLE' ? wipRev : undefined,
         simpleUseInReview,
         approvalMode,
         autoMoveToReviewOnPush,
-        githubRepoUrl: githubRepoUrl.trim() || undefined,
+        githubRepoUrl: githubRepoUrl.trim(),
         githubWebhookSecret: githubWebhookSecret.trim() || undefined,
         chatWebhookUrl: chatWebhookUrl.trim(),
       });
@@ -424,7 +435,7 @@ export function SettingsPage() {
 
           <div>
             <label htmlFor="approval-mode" className="block text-xs font-medium text-text-secondary">
-              Modo de aprobación (`IN_REVIEW → DONE`)
+              Modo de aprobación (En revisión → Hecho)
             </label>
             <select
               id="approval-mode"
@@ -718,20 +729,21 @@ export function SettingsPage() {
         <div className="flex flex-wrap gap-2">
           <input
             type="text"
+            disabled={!canEdit}
             value={dryRunMsg}
             onChange={(e) => setDryRunMsg(e.target.value)}
             onKeyDown={(e) => {
-              if (e.key === 'Enter') {
+              if (e.key === 'Enter' && canEdit) {
                 e.preventDefault();
                 void handleDryRun();
               }
             }}
             placeholder="ej. fix: error login oauth con google"
-            className="min-w-[220px] flex-1 rounded-md border border-border-subtle bg-app px-3 py-2 text-xs text-text-primary outline-none focus:border-accent"
+            className="min-w-[220px] flex-1 rounded-md border border-border-subtle bg-app px-3 py-2 text-xs text-text-primary outline-none focus:border-accent disabled:opacity-60"
           />
           <button
             type="button"
-            disabled={dryRunning || !dryRunMsg.trim()}
+            disabled={!canEdit || dryRunning || !dryRunMsg.trim()}
             onClick={() => void handleDryRun()}
             className="inline-flex items-center gap-1.5 rounded-md bg-accent px-3.5 py-2 text-xs font-medium text-white hover:bg-accent-hover disabled:opacity-50 cursor-pointer"
           >

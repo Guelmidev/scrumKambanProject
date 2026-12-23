@@ -83,6 +83,27 @@ Los prompts exactos para copiar y pegar están en [`specs/prompts/agy-handoff-pr
 
 ---
 
+## Arranque con Docker (Stack completo)
+
+El proyecto incluye `Dockerfile` multi-stage para `backend/` y `frontend/` (Nginx con soporte para SSE y proxy `/api`) junto a PostgreSQL 16 en [`docker-compose.yml`](docker-compose.yml).
+
+```bash
+# Solo PostgreSQL (desarrollo local / .\start.ps1)
+docker compose up -d
+
+# Stack completo en contenedores (postgres + backend + frontend)
+docker compose --profile full up --build
+```
+
+Servicios disponibles:
+- **Frontend:** `http://localhost:3000` (configurable con `FRONTEND_PORT`)
+- **Backend API:** `http://localhost:8080` (`/api/health`)
+- **PostgreSQL 16:** `localhost:5432`
+
+> Por defecto el backend arranca con `SPRING_PROFILES_ACTIVE=demo` ejecutando las migraciones Flyway `V1..V7` y el seed de demostración. En producción define `JWT_SECRET`, `DB_PASS`, `FRONTEND_URL` y `COOKIE_SECURE=true` mediante variables de entorno.
+
+---
+
 ## Pruebas locales del Webhook de GitHub (`smee.io` / `ngrok`)
 
 El endpoint público del webhook es:

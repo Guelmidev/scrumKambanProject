@@ -2,11 +2,14 @@ package com.agileorganizer.team;
 
 import com.agileorganizer.exception.BusinessException;
 import com.agileorganizer.item.BacklogItemRepository;
+import com.agileorganizer.media.ItemAttachmentRepository;
+import com.agileorganizer.media.StorageService;
 import com.agileorganizer.notification.NotificationService;
 import com.agileorganizer.notification.NotificationType;
 import com.agileorganizer.project.Project;
 import com.agileorganizer.project.ProjectRepository;
 import com.agileorganizer.project.dto.ProjectSummaryResponse;
+import com.agileorganizer.realtime.RealtimeHub;
 import com.agileorganizer.security.TeamAccessGuard;
 import com.agileorganizer.team.dto.*;
 import com.agileorganizer.user.User;
@@ -15,6 +18,8 @@ import com.agileorganizer.user.UserService;
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
+import org.springframework.transaction.support.TransactionSynchronization;
+import org.springframework.transaction.support.TransactionSynchronizationManager;
 
 import java.security.SecureRandom;
 import java.text.Normalizer;
@@ -37,6 +42,9 @@ public class TeamService {
     private final UserRepository userRepository;
     private final NotificationService notificationService;
     private final TeamAccessGuard teamAccessGuard;
+    private final ItemAttachmentRepository attachmentRepository;
+    private final StorageService storageService;
+    private final RealtimeHub realtimeHub;
 
     public TeamService(TeamRepository teamRepository,
                        TeamMemberRepository teamMemberRepository,
@@ -46,7 +54,10 @@ public class TeamService {
                        UserService userService,
                        UserRepository userRepository,
                        NotificationService notificationService,
-                       TeamAccessGuard teamAccessGuard) {
+                       TeamAccessGuard teamAccessGuard,
+                       ItemAttachmentRepository attachmentRepository,
+                       StorageService storageService,
+                       RealtimeHub realtimeHub) {
         this.teamRepository = teamRepository;
         this.teamMemberRepository = teamMemberRepository;
         this.teamInvitationRepository = teamInvitationRepository;
@@ -56,6 +67,9 @@ public class TeamService {
         this.userRepository = userRepository;
         this.notificationService = notificationService;
         this.teamAccessGuard = teamAccessGuard;
+        this.attachmentRepository = attachmentRepository;
+        this.storageService = storageService;
+        this.realtimeHub = realtimeHub;
     }
 
     @Transactional
@@ -132,7 +146,39 @@ public class TeamService {
     @Transactional
     public void deleteTeam(UUID teamId, UUID userId) {
         teamAccessGuard.requireRole(teamId, userId, TeamRole.OWNER);
+        List<Project> projects = projectRepository.findByTeamId(teamId);
+        List<UUID> projectIds = projects.stream().map(Project::getId).toList();
+        List<String> brandingKeys = new ArrayList<>();
+        for (Project p : projects) {
+            String logoKey = storageService.extractKeyFromUrl(p.getLogoUrl());
+            String bannerKey = storageService.extractKeyFromUrl(p.getBannerUrl());
+            if (logoKey != null) brandingKeys.add(logoKey);
+            if (bannerKey != null) brandingKeys.add(bannerKey);
+        }
+        List<String> attachmentKeys = attachmentRepository.findStorageKeysByTeamId(teamId);
+
         teamRepository.deleteById(teamId);
+        teamRepository.flush();
+
+        Runnable cleanup = () -> {
+            realtimeHub.disconnectTeam(teamId, projectIds);
+            for (String key : brandingKeys) {
+                storageService.deleteBrandingQuietly(key);
+            }
+            for (String key : attachmentKeys) {
+                storageService.deleteQuietly(key);
+            }
+        };
+        if (TransactionSynchronizationManager.isSynchronizationActive()) {
+            TransactionSynchronizationManager.registerSynchronization(new TransactionSynchronization() {
+                @Override
+                public void afterCommit() {
+                    cleanup.run();
+                }
+            });
+        } else {
+            cleanup.run();
+        }
     }
 
     @Transactional
@@ -179,7 +225,7 @@ public class TeamService {
                             null,
                             NotificationType.INVITATION,
                             "Has sido invitado al equipo " + actorMembership.getTeam().getName() + " como " + saved.getRole() + ".",
-                            "/teams"
+                            "/team?invitationId=" + saved.getId()
                     )
             );
         }
@@ -225,10 +271,10 @@ public class TeamService {
         TeamInvitation invitation;
 
         if (request.code() != null && !request.code().isBlank()) {
-            invitation = teamInvitationRepository.findByCodeIgnoreCase(request.code().trim())
+            invitation = teamInvitationRepository.findByCodeIgnoreCaseForUpdate(request.code().trim())
                     .orElseThrow(() -> invalidInvitation("El código de invitación no existe."));
         } else if (request.invitationId() != null) {
-            invitation = teamInvitationRepository.findById(request.invitationId())
+            invitation = teamInvitationRepository.findByIdForUpdate(request.invitationId())
                     .orElseThrow(() -> invalidInvitation("La invitación indicada no existe."));
         } else {
             throw new BusinessException(
@@ -258,15 +304,17 @@ public class TeamService {
             throw invalidInvitation("Esta invitación está destinada a otro correo electrónico.");
         }
 
-        TeamMember member = teamMemberRepository.findByTeamIdAndUserId(invitation.getTeam().getId(), userId)
-                .orElseGet(() -> {
-                    TeamMember created = new TeamMember();
-                    created.setTeam(invitation.getTeam());
-                    created.setUser(user);
-                    created.setRole(invitation.getRole());
-                    created.setJoinedAt(Instant.now());
-                    return teamMemberRepository.save(created);
-                });
+        Optional<TeamMember> existingMember = teamMemberRepository.findByTeamIdAndUserId(invitation.getTeam().getId(), userId);
+        if (existingMember.isPresent()) {
+            return TeamMemberResponse.from(existingMember.get());
+        }
+
+        TeamMember member = new TeamMember();
+        member.setTeam(invitation.getTeam());
+        member.setUser(user);
+        member.setRole(invitation.getRole());
+        member.setJoinedAt(Instant.now());
+        member = teamMemberRepository.save(member);
 
         invitation.setUsedCount(invitation.getUsedCount() + 1);
         if (invitation.getType() == InvitationType.EMAIL
@@ -379,8 +427,22 @@ public class TeamService {
         }
 
         // Preserve AuditLog and TaskComment; unassign active (status != DONE) items
+        List<UUID> projectIds = projectRepository.findByTeamId(teamId).stream().map(Project::getId).toList();
         backlogItemRepository.unassignActiveItemsForMember(teamId, targetUserId);
         teamMemberRepository.delete(target);
+        teamMemberRepository.flush();
+
+        Runnable disconnect = () -> realtimeHub.disconnectUserFromTeam(targetUserId, teamId, projectIds);
+        if (TransactionSynchronizationManager.isSynchronizationActive()) {
+            TransactionSynchronizationManager.registerSynchronization(new TransactionSynchronization() {
+                @Override
+                public void afterCommit() {
+                    disconnect.run();
+                }
+            });
+        } else {
+            disconnect.run();
+        }
     }
 
     private BusinessException invalidInvitation(String message) {

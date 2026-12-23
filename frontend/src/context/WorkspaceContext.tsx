@@ -4,6 +4,7 @@ import {
   useContext,
   useEffect,
   useMemo,
+  useRef,
   useState,
   type ReactNode,
 } from 'react';
@@ -66,7 +67,7 @@ function writeStorage(key: string, value: string | null): void {
 }
 
 export function WorkspaceProvider({ children }: { children: ReactNode }) {
-  const { user } = useAuth();
+  const { user, loading: authLoading } = useAuth();
   const [teams, setTeams] = useState<Team[]>([]);
   const [loadingTeams, setLoadingTeams] = useState(false);
   const [selectedTeamId, setSelectedTeamId] = useState<string | null>(() => readStorage(TEAM_STORAGE_KEY));
@@ -105,40 +106,52 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
     []
   );
 
+  const refreshReqIdRef = useRef(0);
+
   const refreshTeams = useCallback(
     async (preferredTeamId?: string, preferredProjectId?: string) => {
+      const reqId = ++refreshReqIdRef.current;
       if (!user) {
         setTeams([]);
         setSelectedTeamId(null);
         setSelectedProjectId(null);
         setSelectedProject(null);
+        setLoadingTeams(false);
         return;
       }
       setLoadingTeams(true);
       try {
         const list = await teamApi.listTeams();
+        if (reqId !== refreshReqIdRef.current) return;
         setTeams(list);
         reconcileSelection(list, preferredTeamId, preferredProjectId);
       } finally {
-        setLoadingTeams(false);
+        if (reqId === refreshReqIdRef.current) {
+          setLoadingTeams(false);
+        }
       }
     },
     [user, reconcileSelection]
   );
 
   useEffect(() => {
+    if (authLoading) {
+      return;
+    }
     if (!user) {
       setTeams([]);
       setSelectedTeamId(null);
       setSelectedProjectId(null);
       setSelectedProject(null);
       setSearchQuery('');
+      writeStorage(TEAM_STORAGE_KEY, null);
+      writeStorage(PROJECT_STORAGE_KEY, null);
       return;
     }
     void refreshTeams().catch(() => {
       // handled gracefully by empty state
     });
-  }, [user, refreshTeams]);
+  }, [authLoading, user, refreshTeams]);
 
   useEffect(() => {
     if (!user || !selectedProjectId) {

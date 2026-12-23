@@ -77,23 +77,22 @@ public class MetricsService {
 
         // 3. Burndown ideal: B_ideal(d) = P_0 * (1 - d / D)
         int p0 = sprint.getInitialCommittedPoints() != null ? sprint.getInitialCommittedPoints() : 0;
-        long totalDays = Math.max(1L, ChronoUnit.DAYS.between(sprint.getStartDate(), sprint.getEndDate()));
+        long totalDays = Math.max(0L, ChronoUnit.DAYS.between(sprint.getStartDate(), sprint.getEndDate()));
 
         List<BurndownPoint> ideal = new ArrayList<>();
         for (int d = 0; d <= totalDays; d++) {
             LocalDate date = sprint.getStartDate().plusDays(d);
-            double value = p0 * (1.0 - ((double) d / (double) totalDays));
+            double value = totalDays == 0 ? p0 : p0 * (1.0 - ((double) d / (double) totalDays));
             ideal.add(new BurndownPoint(d, date, round2(Math.max(0.0, value))));
         }
 
         // 4. Burndown real reconstructed from audit_logs at end of each UTC day: B_real(d) = P_total(d) - P_done(d)
         List<AuditLog> projectLogs = auditLogRepository.findByProjectIdOrderByCreatedAtAsc(projectId);
-        List<BacklogItem> allProjectItems = backlogItemRepository
-                .findByProjectIdAndDeletedAtIsNullOrderByPositionAscCreatedAtAsc(projectId);
+        List<BacklogItem> allProjectItems = backlogItemRepository.findByProjectId(projectId);
 
-        Map<UUID, BacklogItem> activeItemMap = new HashMap<>();
+        Map<UUID, BacklogItem> itemMap = new HashMap<>();
         for (BacklogItem item : allProjectItems) {
-            activeItemMap.put(item.getId(), item);
+            itemMap.put(item.getId(), item);
         }
 
         // Group relevant logs per item
@@ -117,14 +116,14 @@ public class MetricsService {
             }
         }
 
-        // Candidate items: any non-deleted item currently in sprint OR appearing in sprintId logs referencing this sprint
+        // Candidate items: any item currently in sprint OR appearing in sprintId logs referencing this sprint
         Set<UUID> candidateItemIds = new LinkedHashSet<>();
         for (BacklogItem item : sprintItems) {
             candidateItemIds.add(item.getId());
         }
         String sprintIdStr = sprint.getId().toString();
         for (AuditLog log : projectLogs) {
-            if (log.getItem() == null || !activeItemMap.containsKey(log.getItem().getId())) {
+            if (log.getItem() == null || !itemMap.containsKey(log.getItem().getId())) {
                 continue;
             }
             if (sprintIdStr.equals(log.getSprintId() != null ? log.getSprintId().toString() : null)
@@ -143,8 +142,12 @@ public class MetricsService {
             int pDone = 0;
 
             for (UUID itemId : candidateItemIds) {
-                BacklogItem item = activeItemMap.get(itemId);
+                BacklogItem item = itemMap.get(itemId);
                 if (item == null) {
+                    continue;
+                }
+                // Skip items already soft-deleted before or on this day
+                if (item.getDeletedAt() != null && !item.getDeletedAt().isAfter(endOfDay)) {
                     continue;
                 }
                 List<AuditLog> itemLogs = logsByItem.getOrDefault(itemId, List.of());
@@ -199,8 +202,11 @@ public class MetricsService {
                 if (!hadSprintLogUpToDay && !item.getCreatedAt().isAfter(endOfDay)) {
                     stateSprint = item.getSprintId();
                 }
-                if (statePoints == null && item.getStoryPoints() != null && !item.getCreatedAt().isAfter(endOfDay)) {
+                if (!hadPointsLogUpToDay && item.getStoryPoints() != null && !item.getCreatedAt().isAfter(endOfDay)) {
                     statePoints = item.getStoryPoints();
+                }
+                if (!hadStatusLogUpToDay && !item.getCreatedAt().isAfter(endOfDay) && item.getStatus() != null) {
+                    stateStatus = item.getStatus().name();
                 }
 
                 if (sprint.getId().equals(stateSprint)) {

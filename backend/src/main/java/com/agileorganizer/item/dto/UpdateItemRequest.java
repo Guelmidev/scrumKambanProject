@@ -26,6 +26,29 @@ public record UpdateItemRequest(
         UUID sprintId,
         Boolean unassignSprint,
         Integer position,
-        Integer version
+        Integer version,
+        Boolean clearStoryPoints
 ) {
+    public UpdateItemRequest(
+            String title,
+            String description,
+            ItemType type,
+            Priority priority,
+            Integer storyPoints,
+            List<String> keywords,
+            UUID assigneeId,
+            Boolean unassign,
+            Boolean isBlocked,
+            String blockReason,
+            Instant scheduledStart,
+            Instant scheduledEnd,
+            UUID sprintId,
+            Boolean unassignSprint,
+            Integer position,
+            Integer version
+    ) {
+        this(title, description, type, priority, storyPoints, keywords, assigneeId, unassign,
+                isBlocked, blockReason, scheduledStart, scheduledEnd, sprintId, unassignSprint,
+                position, version, null);
+    }
 }

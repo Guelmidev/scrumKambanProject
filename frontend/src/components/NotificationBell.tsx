@@ -1,10 +1,9 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { Bell, Check, CheckCheck, KeyRound, Loader2 } from 'lucide-react';
-import { notificationApi } from '../api/endpoints';
+import { notificationApi, teamApi } from '../api/endpoints';
 import { useAuth } from '../context/AuthContext';
 import { useWorkspace } from '../context/WorkspaceContext';
-import { useRealtime } from '../hooks/useRealtime';
 import { useToast } from './ToastProvider';
 import { formatLocalDateTime } from '../utils/methodology';
 import type { NotificationItem, NotificationType } from '../types/api';
@@ -25,16 +24,27 @@ function normalizeTargetUrl(url: string | null): string | null {
   return url;
 }
 
+function extractInvitationId(url: string | null): string | null {
+  if (!url) return null;
+  try {
+    return new URL(url, window.location.origin).searchParams.get('invitationId');
+  } catch {
+    return null;
+  }
+}
+
 export function NotificationBell() {
   const navigate = useNavigate();
   const { user } = useAuth();
-  const { openModal } = useWorkspace();
-  const { showError } = useToast();
+  const { openModal, teams, selectTeam, selectProject, refreshTeams } = useWorkspace();
+  const { showError, showSuccess } = useToast();
 
   const [open, setOpen] = useState(false);
   const [items, setItems] = useState<NotificationItem[]>([]);
   const [loading, setLoading] = useState(false);
   const [markingId, setMarkingId] = useState<string | null>(null);
+  const [markingAll, setMarkingAll] = useState(false);
+  const [acceptingId, setAcceptingId] = useState<string | null>(null);
   const containerRef = useRef<HTMLDivElement>(null);
 
   const loadNotifications = useCallback(async (silent = false) => {
@@ -57,16 +67,16 @@ export function NotificationBell() {
     return () => window.clearInterval(timer);
   }, [loadNotifications]);
 
-  useRealtime({
-    enabled: Boolean(user?.id),
-    handlers: {
-      onNotification: (raw) => {
-        const incoming = raw as NotificationItem;
-        if (!incoming || !incoming.id) return;
-        setItems((prev) => (prev.some((n) => n.id === incoming.id) ? prev : [incoming, ...prev]));
-      },
-    },
-  });
+  useEffect(() => {
+    if (!user?.id) return;
+    const handleNewNotification = (event: Event) => {
+      const incoming = (event as CustomEvent<NotificationItem>).detail;
+      if (!incoming || !incoming.id) return;
+      setItems((prev) => (prev.some((n) => n.id === incoming.id) ? prev : [incoming, ...prev]));
+    };
+    window.addEventListener('ao:notification-new', handleNewNotification);
+    return () => window.removeEventListener('ao:notification-new', handleNewNotification);
+  }, [user?.id]);
 
   useEffect(() => {
     if (open) {
@@ -100,14 +110,40 @@ export function NotificationBell() {
   };
 
   const handleMarkAllRead = async () => {
-    const unread = items.filter((n) => !n.isRead);
-    if (unread.length === 0) return;
+    if (unreadCount === 0 || markingAll) return;
+    setMarkingAll(true);
     try {
-      const results = await Promise.all(unread.map((n) => notificationApi.markAsRead(n.id)));
-      const byId = new Map(results.map((r) => [r.id, r]));
-      setItems((prev) => prev.map((it) => byId.get(it.id) ?? it));
+      await notificationApi.markAllAsRead();
+      setItems((prev) => prev.map((it) => (it.isRead ? it : { ...it, isRead: true })));
     } catch (err) {
       showError(err, 'No se pudieron marcar todas como leídas.');
+    } finally {
+      setMarkingAll(false);
+    }
+  };
+
+  const handleAcceptInvitation = async (notif: NotificationItem) => {
+    const invitationId = extractInvitationId(notif.targetUrl);
+    if (!invitationId) {
+      setOpen(false);
+      openModal('join');
+      return;
+    }
+    setAcceptingId(notif.id);
+    try {
+      await teamApi.acceptInvitation({ invitationId });
+      if (!notif.isRead) {
+        const updated = await notificationApi.markAsRead(notif.id);
+        setItems((prev) => prev.map((it) => (it.id === updated.id ? updated : it)));
+      }
+      await refreshTeams();
+      showSuccess('Te has unido al equipo correctamente.');
+      setOpen(false);
+      navigate('/team');
+    } catch (err) {
+      showError(err, 'No se pudo aceptar la invitación.');
+    } finally {
+      setAcceptingId(null);
     }
   };
 
@@ -115,8 +151,20 @@ export function NotificationBell() {
     if (!notif.isRead) {
       await handleMarkRead(notif);
     }
-    const target = normalizeTargetUrl(notif.targetUrl);
+    let target = normalizeTargetUrl(notif.targetUrl);
     if (target) {
+      if (notif.projectId && /^\/board(\?|$)/.test(target)) {
+        target = `/projects/${notif.projectId}${target}`;
+      }
+      const projectMatch = target.match(/\/projects\/([0-9a-f-]{36})/i);
+      const targetProjectId = projectMatch?.[1] ?? notif.projectId;
+      if (targetProjectId) {
+        const ownerTeam = teams.find((t) => t.projects.some((p) => p.id === targetProjectId));
+        if (ownerTeam) {
+          selectTeam(ownerTeam.id);
+        }
+        selectProject(targetProjectId);
+      }
       setOpen(false);
       navigate(target);
     }
@@ -148,10 +196,15 @@ export function NotificationBell() {
             {unreadCount > 0 && (
               <button
                 type="button"
+                disabled={markingAll}
                 onClick={() => void handleMarkAllRead()}
-                className="inline-flex items-center gap-1 text-[11px] font-medium text-accent hover:underline cursor-pointer"
+                className="inline-flex items-center gap-1 text-[11px] font-medium text-accent hover:underline disabled:opacity-50 cursor-pointer"
               >
-                <CheckCheck className="h-3.5 w-3.5" />
+                {markingAll ? (
+                  <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                ) : (
+                  <CheckCheck className="h-3.5 w-3.5" />
+                )}
                 Marcar todo leído
               </button>
             )}
@@ -224,13 +277,15 @@ export function NotificationBell() {
                     <div className="mt-2 flex items-center gap-2">
                       <button
                         type="button"
-                        onClick={() => {
-                          setOpen(false);
-                          openModal('join');
-                        }}
-                        className="inline-flex items-center gap-1 rounded-md border border-accent/40 bg-accent/10 px-2 py-1 text-[11px] font-medium text-accent hover:bg-accent/15 cursor-pointer"
+                        disabled={acceptingId === notif.id}
+                        onClick={() => void handleAcceptInvitation(notif)}
+                        className="inline-flex items-center gap-1 rounded-md border border-accent/40 bg-accent/10 px-2 py-1 text-[11px] font-medium text-accent hover:bg-accent/15 disabled:opacity-50 cursor-pointer"
                       >
-                        <KeyRound className="h-3 w-3" />
+                        {acceptingId === notif.id ? (
+                          <Loader2 className="h-3 w-3 animate-spin" />
+                        ) : (
+                          <KeyRound className="h-3 w-3" />
+                        )}
                         Aceptar invitación
                       </button>
                     </div>

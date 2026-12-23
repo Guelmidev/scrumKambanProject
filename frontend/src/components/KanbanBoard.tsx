@@ -2,6 +2,7 @@ import { useState, type FormEvent } from 'react';
 import { Plus, X } from 'lucide-react';
 import { KanbanCard } from './KanbanCard';
 import {
+  canManageItems,
   getBoardColumns,
   getColumnWipLimit,
   isStoryPointsEnabled,
@@ -32,6 +33,7 @@ export function KanbanBoard({
 }: KanbanBoardProps) {
   const columns = getBoardColumns(project.methodology, project.simpleUseInReview);
   const showStoryPoints = isStoryPointsEnabled(project.methodology);
+  const canCreate = canManageItems(project.myRole);
 
   const [draggingItem, setDraggingItem] = useState<BacklogItem | null>(null);
   const [dragOverColumn, setDragOverColumn] = useState<ItemStatus | null>(null);
@@ -54,7 +56,7 @@ export function KanbanBoard({
   };
 
   return (
-    <div className="flex flex-1 gap-4 overflow-x-auto pb-4">
+    <div className="flex flex-1 gap-3 overflow-x-auto pb-4">
       {columns.map((status) => {
         const columnItems = items.filter((item) => item.status === status);
         const wipLimit = getColumnWipLimit(project, status);
@@ -90,7 +92,7 @@ export function KanbanBoard({
               if (!source || source.status === status) return;
               void onTransition(source, status);
             }}
-            className={`flex min-w-[280px] flex-1 flex-col rounded-lg border bg-app/70 p-3 transition-all duration-150 ${
+            className={`flex min-w-[240px] flex-1 flex-col rounded-lg border bg-app/70 p-3 transition-all duration-150 ${
               isOver
                 ? 'border-accent/80 bg-accent/5 ring-2 ring-accent/20'
                 : 'border-border-subtle'
@@ -114,21 +116,23 @@ export function KanbanBoard({
                 </span>
               </div>
 
-              <button
-                type="button"
-                onClick={() => {
-                  setCreatingColumn(creatingColumn === status ? null : status);
-                  setNewTitle('');
-                }}
-                aria-label={`Crear tarea en ${STATUS_LABELS[status]}`}
-                title="Creación rápida"
-                className="inline-flex h-6 w-6 items-center justify-center rounded-md text-text-secondary transition-colors hover:bg-surface hover:text-accent cursor-pointer"
-              >
-                <Plus className="h-4 w-4" />
-              </button>
+              {canCreate && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setCreatingColumn(creatingColumn === status ? null : status);
+                    setNewTitle('');
+                  }}
+                  aria-label={`Crear tarea en ${STATUS_LABELS[status]}`}
+                  title="Creación rápida"
+                  className="inline-flex h-6 w-6 items-center justify-center rounded-md text-text-secondary transition-colors hover:bg-surface hover:text-accent cursor-pointer"
+                >
+                  <Plus className="h-4 w-4" />
+                </button>
+              )}
             </div>
 
-            {creatingColumn === status && (
+            {canCreate && creatingColumn === status && (
               <form
                 onSubmit={(e) => handleQuickSubmit(e, status)}
                 className="mb-2.5 rounded-lg border border-accent bg-surface p-2.5"

@@ -55,7 +55,17 @@ public class AuthService {
         user.setPasswordHash(passwordEncoder.encode(request.password()));
         user.setAuthProvider(AuthProvider.LOCAL);
         user.setThemePreference(ThemePreference.SYSTEM);
-        user = userRepository.save(user);
+        try {
+            user = userRepository.saveAndFlush(user);
+        } catch (org.springframework.dao.DataIntegrityViolationException ex) {
+            throw new BusinessException(
+                    HttpStatus.CONFLICT,
+                    "EMAIL_ALREADY_EXISTS",
+                    "Ya existe una cuenta registrada con ese correo electrónico.",
+                    "Inicia sesión o utiliza Google si ya tienes cuenta con ese email.",
+                    Map.of("email", normalizedEmail)
+            );
+        }
 
         invitationResolutionService.resolvePendingEmailInvitations(user);
 

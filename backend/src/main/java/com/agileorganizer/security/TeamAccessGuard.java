@@ -57,7 +57,7 @@ public class TeamAccessGuard {
                     HttpStatus.FORBIDDEN,
                     "FORBIDDEN_ROLE",
                     "Tu rol actual (" + membership.getRole() + ") no tiene permisos para realizar esta acción.",
-                    "Contacta con un usuario con rol permitido (" + Arrays.toString(allowedRoles) + ").",
+                    "Contacta con un usuario con rol permitido: " + formatRoles(allowedRoles) + ".",
                     Map.of("currentRole", membership.getRole().name())
             );
         }
@@ -92,11 +92,15 @@ public class TeamAccessGuard {
                     HttpStatus.FORBIDDEN,
                     "FORBIDDEN_ROLE",
                     "Tu rol actual (" + ctx.membership().getRole() + ") no tiene permisos para realizar esta acción.",
-                    "Contacta con un usuario con rol permitido (" + Arrays.toString(allowedRoles) + ").",
+                    "Contacta con un usuario con rol permitido: " + formatRoles(allowedRoles) + ".",
                     Map.of("currentRole", ctx.membership().getRole().name())
             );
         }
         return ctx;
+    }
+
+    private String formatRoles(TeamRole... roles) {
+        return String.join(", ", Arrays.stream(roles).map(Enum::name).toList());
     }
 
     public record ProjectContext(Project project, TeamMember membership) {

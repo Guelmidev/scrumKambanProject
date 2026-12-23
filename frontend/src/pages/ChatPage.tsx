@@ -50,7 +50,21 @@ export function ChatPage() {
 
   const [unreadByScope, setUnreadByScope] = useState<Record<string, number>>({});
   const [typingUsers, setTypingUsers] = useState<Record<string, { name: string; timer: number }>>({});
+  const typingTimersRef = useRef<Record<string, number>>({});
   const lastTypingSentRef = useRef(0);
+
+  const clearTypingUsers = useCallback(() => {
+    for (const timer of Object.values(typingTimersRef.current)) {
+      window.clearTimeout(timer);
+    }
+    typingTimersRef.current = {};
+    setTypingUsers({});
+  }, []);
+
+  useEffect(() => {
+    clearTypingUsers();
+    return clearTypingUsers;
+  }, [selectedTeam?.id, channelType, peerId, projectId, customChannelId, clearTypingUsers]);
 
   const bottomRef = useRef<HTMLDivElement>(null);
   const loadReqIdRef = useRef(0);
@@ -103,18 +117,49 @@ export function ChatPage() {
     window.setTimeout(() => bottomRef.current?.scrollIntoView({ behavior: 'smooth' }), 40);
   };
 
+  const [channelsLoadedForTeamId, setChannelsLoadedForTeamId] = useState<string | null>(null);
+
   const loadChannels = useCallback(async () => {
     if (!selectedTeam?.id) {
       setCustomChannels([]);
+      setChannelsLoadedForTeamId(null);
       return;
     }
     try {
       const list = await chatApi.listChannels(selectedTeam.id);
       setCustomChannels(list);
+      setChannelsLoadedForTeamId(selectedTeam.id);
     } catch {
       setCustomChannels([]);
+      setChannelsLoadedForTeamId(selectedTeam.id);
     }
   }, [selectedTeam?.id]);
+
+  useEffect(() => {
+    if (
+      channelType === 'CHANNEL' &&
+      customChannelId &&
+      channelsLoadedForTeamId === selectedTeam?.id &&
+      !customChannels.some((c) => c.id === customChannelId)
+    ) {
+      setChannelType('TEAM');
+      setCustomChannelId(null);
+      setSearchParams({});
+    }
+  }, [channelType, customChannelId, channelsLoadedForTeamId, selectedTeam?.id, customChannels, setSearchParams]);
+
+  useEffect(() => {
+    if (
+      channelType === 'DM' &&
+      peerId &&
+      selectedTeam &&
+      !otherMembers.some((m) => m.userId === peerId)
+    ) {
+      setChannelType('TEAM');
+      setPeerId(null);
+      setSearchParams({});
+    }
+  }, [channelType, peerId, selectedTeam, otherMembers, setSearchParams]);
 
   const refreshUnread = useCallback(async () => {
     if (!selectedTeam?.id) {
@@ -160,6 +205,7 @@ export function ChatPage() {
         projectId: channelType === 'PROJECT' ? projectId ?? undefined : undefined,
         channelId: channelType === 'CHANNEL' ? customChannelId ?? undefined : undefined,
       });
+      window.dispatchEvent(new CustomEvent('ao:chat-unread-changed'));
     } catch {
       // silent
     }
@@ -258,18 +304,19 @@ export function ChatPage() {
         if (!matches) return;
         const uid = evt.userId;
         const uname = evt.userName;
-        setTypingUsers((prev) => {
-          const existing = prev[uid];
-          if (existing) window.clearTimeout(existing.timer);
-          const timer = window.setTimeout(() => {
-            setTypingUsers((cur) => {
-              const next = { ...cur };
-              delete next[uid];
-              return next;
-            });
-          }, 3500);
-          return { ...prev, [uid]: { name: uname, timer } };
-        });
+        if (typingTimersRef.current[uid]) {
+          window.clearTimeout(typingTimersRef.current[uid]);
+        }
+        const timer = window.setTimeout(() => {
+          delete typingTimersRef.current[uid];
+          setTypingUsers((cur) => {
+            const next = { ...cur };
+            delete next[uid];
+            return next;
+          });
+        }, 3500);
+        typingTimersRef.current[uid] = timer;
+        setTypingUsers((prev) => ({ ...prev, [uid]: { name: uname, timer } }));
       },
       onChatDeleted: (evt) => {
         if (!evt.messageId) return;
@@ -282,6 +329,9 @@ export function ChatPage() {
     e.preventDefault();
     const content = draft.trim();
     if (!selectedTeam?.id || !content) return;
+    if (channelType === 'DM' && !peerId) return;
+    if (channelType === 'PROJECT' && !projectId) return;
+    if (channelType === 'CHANNEL' && !customChannelId) return;
     setSending(true);
     try {
       const sent = await chatApi.sendMessage(selectedTeam.id, {
@@ -295,6 +345,7 @@ export function ChatPage() {
       setDraft('');
       setMentionOpen(false);
       scrollToBottom();
+      window.dispatchEvent(new CustomEvent('ao:chat-unread-changed'));
     } catch (err) {
       showError(err, 'No se pudo enviar el mensaje.');
     } finally {
@@ -738,7 +789,13 @@ export function ChatPage() {
           aria-modal="true"
           aria-label="Crear nuevo canal"
           className="fixed inset-0 z-50 flex items-center justify-center bg-black/45 p-4 backdrop-blur-[1px]"
-          onClick={() => setCreateOpen(false)}
+          onClick={() => {
+            setCreateOpen(false);
+            setNewChName('');
+            setNewChDesc('');
+            setNewChPrivate(false);
+            setNewChMembers([]);
+          }}
         >
           <div
             className="ao-popover w-full max-w-md rounded-xl border border-border-subtle bg-surface-elevated p-5 space-y-4"
@@ -748,7 +805,13 @@ export function ChatPage() {
               <h2 className="text-sm font-semibold text-text-primary">Nuevo canal de chat</h2>
               <button
                 type="button"
-                onClick={() => setCreateOpen(false)}
+                onClick={() => {
+                  setCreateOpen(false);
+                  setNewChName('');
+                  setNewChDesc('');
+                  setNewChPrivate(false);
+                  setNewChMembers([]);
+                }}
                 className="rounded p-1 text-text-secondary hover:text-text-primary cursor-pointer"
               >
                 <X className="h-4 w-4" />

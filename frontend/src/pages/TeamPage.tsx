@@ -372,7 +372,7 @@ export function TeamPage() {
                         const widthPct = Math.round((wl.active / maxActive) * 100);
                         return (
                           <Link
-                            to={`/board?assigneeId=${member.userId}`}
+                            to={selectedProject ? `/projects/${selectedProject.id}/board?assigneeId=${member.userId}` : `/board?assigneeId=${member.userId}`}
                             className="inline-flex flex-col gap-1 min-w-[110px] group"
                             title="Ver sus tareas en el tablero"
                           >

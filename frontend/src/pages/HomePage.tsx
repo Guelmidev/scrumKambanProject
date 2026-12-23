@@ -19,6 +19,7 @@ import {
   PlayCircle,
   Send,
   Settings,
+  Sparkles,
   UserPlus,
   Users,
 } from 'lucide-react';
@@ -27,6 +28,7 @@ import { useAuth } from '../context/AuthContext';
 import { useWorkspace } from '../context/WorkspaceContext';
 import { useToast } from '../components/ToastProvider';
 import { ActivityTimeline } from '../components/ActivityTimeline';
+import { DailyStandupModal } from '../components/DailyStandupModal';
 import {
   formatLocalTime,
   getVisibleModules,
@@ -58,6 +60,7 @@ export function HomePage() {
   const [activity, setActivity] = useState<ActivityLogEntry[]>([]);
   const [loadingItems, setLoadingItems] = useState(false);
   const [busyItemId, setBusyItemId] = useState<string | null>(null);
+  const [dailyModalOpen, setDailyModalOpen] = useState(false);
 
   useEffect(() => {
     if (!selectedProject?.id) {
@@ -310,7 +313,7 @@ export function HomePage() {
             </h2>
             {blockedItems.length > 0 && (
               <Link
-                to="/board"
+                to={`/projects/${selectedProject.id}/board`}
                 className="ao-badge-danger inline-flex items-center gap-1 rounded border px-2 py-0.5 text-[11px] font-medium tabular-nums"
               >
                 <AlertOctagon className="h-3 w-3" />
@@ -319,7 +322,7 @@ export function HomePage() {
             )}
             {suggestedCommitItems.length > 0 && (
               <Link
-                to="/board?filter=commits"
+                to={`/projects/${selectedProject.id}/board?filter=commits`}
                 className="ao-badge-warn inline-flex items-center gap-1 rounded border px-2 py-0.5 text-[11px] font-medium tabular-nums"
               >
                 <GitCommitHorizontal className="h-3 w-3" />
@@ -327,12 +330,22 @@ export function HomePage() {
               </Link>
             )}
           </div>
-          {loadingItems && (
-            <span className="inline-flex items-center gap-1.5 text-xs text-text-secondary">
-              <Loader2 className="h-3 w-3 animate-spin" />
-              Actualizando…
-            </span>
-          )}
+          <div className="flex items-center gap-2">
+            {loadingItems && (
+              <span className="inline-flex items-center gap-1.5 text-xs text-text-secondary">
+                <Loader2 className="h-3 w-3 animate-spin" />
+                Actualizando…
+              </span>
+            )}
+            <button
+              type="button"
+              onClick={() => setDailyModalOpen(true)}
+              className="inline-flex items-center gap-1.5 rounded-md border border-border-subtle bg-surface px-2.5 py-1.5 text-xs font-medium text-text-primary transition-colors hover:border-accent hover:text-accent cursor-pointer"
+            >
+              <Sparkles className="h-3.5 w-3.5 text-accent" />
+              Generar Daily
+            </button>
+          </div>
         </div>
 
         <div className="grid grid-cols-1 gap-4 md:grid-cols-3">
@@ -361,7 +374,7 @@ export function HomePage() {
                       className="flex items-center justify-between gap-2 rounded-md px-2 py-1.5 text-xs transition-colors hover:bg-app"
                     >
                       <Link
-                        to={`/board?item=${item.id}`}
+                        to={`/projects/${selectedProject.id}/board?item=${item.id}`}
                         className="flex min-w-0 flex-1 items-center gap-2"
                       >
                         <span className="shrink-0 font-mono text-[11px] text-text-secondary">
@@ -369,28 +382,30 @@ export function HomePage() {
                         </span>
                         <span className="truncate font-medium text-text-primary">{item.title}</span>
                       </Link>
-                      <button
-                        type="button"
-                        disabled={busyItemId === item.id}
-                        onClick={() => void handleQuickTransition(item, quickTarget)}
-                        title={useReview ? 'Enviar a revisión' : 'Marcar hecha'}
-                        className="inline-flex shrink-0 items-center gap-1 rounded border border-border-subtle bg-surface px-1.5 py-0.5 text-[10px] font-medium text-text-secondary hover:border-accent hover:text-accent disabled:opacity-50 cursor-pointer"
-                      >
-                        {busyItemId === item.id ? (
-                          <Loader2 className="h-2.5 w-2.5 animate-spin" />
-                        ) : useReview ? (
-                          <Send className="h-2.5 w-2.5" />
-                        ) : (
-                          <Check className="h-2.5 w-2.5" />
-                        )}
-                        {useReview ? 'Revisión' : 'Hecha'}
-                      </button>
+                      {selectedProject.myRole !== 'PO' && (
+                        <button
+                          type="button"
+                          disabled={busyItemId === item.id}
+                          onClick={() => void handleQuickTransition(item, quickTarget)}
+                          title={useReview ? 'Enviar a revisión' : 'Marcar hecha'}
+                          className="inline-flex shrink-0 items-center gap-1 rounded border border-border-subtle bg-surface px-1.5 py-0.5 text-[10px] font-medium text-text-secondary hover:border-accent hover:text-accent disabled:opacity-50 cursor-pointer"
+                        >
+                          {busyItemId === item.id ? (
+                            <Loader2 className="h-2.5 w-2.5 animate-spin" />
+                          ) : useReview ? (
+                            <Send className="h-2.5 w-2.5" />
+                          ) : (
+                            <Check className="h-2.5 w-2.5" />
+                          )}
+                          {useReview ? 'Revisión' : 'Hecha'}
+                        </button>
+                      )}
                     </div>
                   );
                 })
               )}
               {myInProgress.length > 3 && (
-                <Link to="/board" className="mt-1 inline-block px-2 text-[11px] font-medium text-accent hover:underline">
+                <Link to={`/projects/${selectedProject.id}/board`} className="mt-1 inline-block px-2 text-[11px] font-medium text-accent hover:underline">
                   Ver todas ({myInProgress.length}) →
                 </Link>
               )}
@@ -415,7 +430,7 @@ export function HomePage() {
                 dueToday.slice(0, 3).map((item) => (
                   <Link
                     key={item.id}
-                    to={`/board?item=${item.id}`}
+                    to={`/projects/${selectedProject.id}/board?item=${item.id}`}
                     className="flex items-center gap-2 rounded-md px-2 py-1.5 text-xs transition-colors hover:bg-app"
                   >
                     <span className="shrink-0 font-mono text-[11px] text-text-secondary">
@@ -443,13 +458,22 @@ export function HomePage() {
               {pendingReviews.length === 0 ? (
                 <p className="text-xs text-text-secondary">No hay tareas en revisión.</p>
               ) : (
-                pendingReviews.slice(0, 3).map((item) => (
+                pendingReviews.slice(0, 3).map((item) => {
+                  const isManager =
+                    selectedProject.myRole === 'OWNER' ||
+                    selectedProject.myRole === 'PO' ||
+                    selectedProject.myRole === 'SM';
+                  const canApprove =
+                    selectedProject.approvalMode === 'PEER_REVIEW'
+                      ? !item.assigneeId || item.assigneeId !== user?.id
+                      : isManager;
+                  return (
                   <div
                     key={item.id}
                     className="flex items-center justify-between gap-2 rounded-md px-2 py-1.5 text-xs transition-colors hover:bg-app"
                   >
                     <Link
-                      to={`/board?item=${item.id}`}
+                      to={`/projects/${selectedProject.id}/board?item=${item.id}`}
                       className="flex min-w-0 flex-1 items-center gap-2"
                     >
                       <span className="shrink-0 font-mono text-[11px] text-text-secondary">
@@ -457,25 +481,28 @@ export function HomePage() {
                       </span>
                       <span className="truncate font-medium text-text-primary">{item.title}</span>
                     </Link>
-                    <button
-                      type="button"
-                      disabled={busyItemId === item.id}
-                      onClick={() => void handleQuickTransition(item, 'DONE')}
-                      title="Aprobar y marcar hecha"
-                      className="inline-flex shrink-0 items-center gap-1 rounded border border-accent/40 bg-accent/10 px-1.5 py-0.5 text-[10px] font-medium text-accent hover:bg-accent/20 disabled:opacity-50 cursor-pointer"
-                    >
-                      {busyItemId === item.id ? (
-                        <Loader2 className="h-2.5 w-2.5 animate-spin" />
-                      ) : (
-                        <Check className="h-2.5 w-2.5" />
-                      )}
-                      Aprobar
-                    </button>
+                    {canApprove && (
+                      <button
+                        type="button"
+                        disabled={busyItemId === item.id}
+                        onClick={() => void handleQuickTransition(item, 'DONE')}
+                        title="Aprobar y marcar hecha"
+                        className="inline-flex shrink-0 items-center gap-1 rounded border border-accent/40 bg-accent/10 px-1.5 py-0.5 text-[10px] font-medium text-accent hover:bg-accent/20 disabled:opacity-50 cursor-pointer"
+                      >
+                        {busyItemId === item.id ? (
+                          <Loader2 className="h-2.5 w-2.5 animate-spin" />
+                        ) : (
+                          <Check className="h-2.5 w-2.5" />
+                        )}
+                        Aprobar
+                      </button>
+                    )}
                   </div>
-                ))
+                  );
+                })
               )}
               {pendingReviews.length > 3 && (
-                <Link to="/board" className="mt-1 inline-block px-2 text-[11px] font-medium text-accent hover:underline">
+                <Link to={`/projects/${selectedProject.id}/board`} className="mt-1 inline-block px-2 text-[11px] font-medium text-accent hover:underline">
                   Ver todas ({pendingReviews.length}) →
                 </Link>
               )}
@@ -542,6 +569,15 @@ export function HomePage() {
           emptyText="Aún no hay movimientos registrados en este proyecto."
         />
       </section>
+
+      {selectedTeam && (
+        <DailyStandupModal
+          open={dailyModalOpen}
+          team={selectedTeam}
+          project={selectedProject}
+          onClose={() => setDailyModalOpen(false)}
+        />
+      )}
     </div>
   );
 }

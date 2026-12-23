@@ -25,4 +25,7 @@ public interface TeamMemberRepository extends JpaRepository<TeamMember, UUID> {
     long countByTeamId(UUID teamId);
 
     boolean existsByTeamIdAndUserId(UUID teamId, UUID userId);
+
+    @Query("SELECT COUNT(tm) > 0 FROM TeamMember tm WHERE tm.team.id IN :teamIds AND tm.user.avatarUrl = :url")
+    boolean existsByTeamIdInAndUserAvatarUrl(@Param("teamIds") java.util.Collection<UUID> teamIds, @Param("url") String url);
 }

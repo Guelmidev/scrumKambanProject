@@ -154,6 +154,40 @@ class TeamMembershipIntegrationTest {
                 .andExpect(jsonPath("$.code").value("INVITATION_INVALID"));
     }
 
+    @Test
+    void existingMemberDoesNotConsumeSingleUseInvitation() throws Exception {
+        UserSession owner = registerUser("Owner", "reuse-owner-" + UUID.randomUUID() + "@example.com");
+        UserSession dev = registerUser("Dev", "reuse-dev-" + UUID.randomUUID() + "@example.com");
+        String teamId = createTeam(owner.cookie, "Single Use Team");
+
+        MvcResult invRes = mockMvc.perform(post("/api/teams/{id}/invitations", teamId)
+                        .cookie(owner.cookie)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(objectMapper.writeValueAsString(Map.of(
+                                "type", "CODE",
+                                "role", "DEV",
+                                "maxUses", 1
+                        ))))
+                .andExpect(status().isCreated())
+                .andReturn();
+        String code = objectMapper.readTree(invRes.getResponse().getContentAsString()).get("code").asText();
+
+        // Owner (already member) accepts -> does not consume the single use
+        mockMvc.perform(post("/api/invitations/accept")
+                        .cookie(owner.cookie)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(objectMapper.writeValueAsString(Map.of("code", code))))
+                .andExpect(status().isOk());
+
+        // New dev can still redeem the maxUses = 1 invitation
+        mockMvc.perform(post("/api/invitations/accept")
+                        .cookie(dev.cookie)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(objectMapper.writeValueAsString(Map.of("code", code))))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.role").value("DEV"));
+    }
+
     private UserSession registerUser(String name, String email) throws Exception {
         MvcResult result = mockMvc.perform(post("/api/auth/register")
                         .contentType(MediaType.APPLICATION_JSON)

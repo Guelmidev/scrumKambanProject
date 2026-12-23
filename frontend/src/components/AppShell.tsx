@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type FormEvent } from 'react';
+import { useCallback, useEffect, useRef, useState, type FormEvent } from 'react';
 import { Link, NavLink, Outlet, useLocation, useNavigate, useParams } from 'react-router-dom';
 import {
   BarChart3,
@@ -64,11 +64,30 @@ export function AppShell() {
   const location = useLocation();
   const { projectId: routeProjectId } = useParams();
 
+  const lastSyncedRouteProjectIdRef = useRef<string | null>(null);
+  const unreadRefreshTimerRef = useRef<number | null>(null);
+
   useEffect(() => {
-    if (routeProjectId && routeProjectId !== selectedProjectId) {
+    if (!routeProjectId) {
+      lastSyncedRouteProjectIdRef.current = null;
+      return;
+    }
+    if (lastSyncedRouteProjectIdRef.current === routeProjectId) {
+      return;
+    }
+    lastSyncedRouteProjectIdRef.current = routeProjectId;
+    if (routeProjectId !== selectedProjectId) {
       selectProject(routeProjectId);
     }
   }, [routeProjectId, selectedProjectId, selectProject]);
+
+  useEffect(() => {
+    return () => {
+      if (unreadRefreshTimerRef.current !== null) {
+        window.clearTimeout(unreadRefreshTimerRef.current);
+      }
+    };
+  }, []);
 
   const [switcherOpen, setSwitcherOpen] = useState(false);
   const [profileOpen, setProfileOpen] = useState(false);
@@ -77,36 +96,52 @@ export function AppShell() {
   const [savingGithub, setSavingGithub] = useState(false);
   const [chatUnread, setChatUnread] = useState(0);
 
-  useEffect(() => {
+  const refreshChatUnread = useCallback(() => {
     if (!selectedTeam?.id) {
       setChatUnread(0);
       return;
     }
-    let active = true;
     chatApi
       .getUnread(selectedTeam.id)
-      .then((res) => {
-        if (active) setChatUnread(res.totalUnread);
-      })
+      .then((res) => setChatUnread(res.totalUnread))
       .catch(() => {});
-    return () => {
-      active = false;
-    };
-  }, [selectedTeam?.id, location.pathname]);
+  }, [selectedTeam?.id]);
+
+  useEffect(() => {
+    refreshChatUnread();
+  }, [refreshChatUnread, location.pathname, location.search]);
+
+  useEffect(() => {
+    const handler = () => refreshChatUnread();
+    window.addEventListener('ao:chat-unread-changed', handler);
+    return () => window.removeEventListener('ao:chat-unread-changed', handler);
+  }, [refreshChatUnread]);
 
   useRealtime({
-    enabled: Boolean(selectedTeam?.id),
+    enabled: Boolean(selectedTeam?.id || user?.id),
     teamId: selectedTeam?.id ?? null,
     handlers: {
       onChatMessage: (raw) => {
         const msg = raw as { senderId?: string };
         if (msg?.senderId === user?.id) return;
-        if (location.pathname !== '/chat' && selectedTeam?.id) {
-          chatApi
-            .getUnread(selectedTeam.id)
-            .then((res) => setChatUnread(res.totalUnread))
-            .catch(() => {});
+        const onChatRoute = location.pathname === '/chat' || location.pathname.endsWith('/chat');
+        if (onChatRoute) {
+          if (unreadRefreshTimerRef.current !== null) {
+            window.clearTimeout(unreadRefreshTimerRef.current);
+          }
+          unreadRefreshTimerRef.current = window.setTimeout(() => {
+            unreadRefreshTimerRef.current = null;
+            refreshChatUnread();
+          }, 350);
+        } else {
+          refreshChatUnread();
         }
+      },
+      onChatRead: () => {
+        refreshChatUnread();
+      },
+      onNotification: (raw) => {
+        window.dispatchEvent(new CustomEvent('ao:notification-new', { detail: raw }));
       },
     },
   });
@@ -235,6 +270,18 @@ export function AppShell() {
                               onClick={() => {
                                 selectProject(proj.id);
                                 setSwitcherOpen(false);
+                                if (routeProjectId && location.pathname.startsWith(`/projects/${routeProjectId}`)) {
+                                  const nextPath = location.pathname.replace(
+                                    `/projects/${routeProjectId}`,
+                                    `/projects/${proj.id}`
+                                  );
+                                  const params = new URLSearchParams(location.search);
+                                  params.delete('item');
+                                  params.delete('assigneeId');
+                                  const nextSearch = params.toString();
+                                  lastSyncedRouteProjectIdRef.current = proj.id;
+                                  navigate(`${nextPath}${nextSearch ? `?${nextSearch}` : ''}`);
+                                }
                               }}
                               className={`flex w-full items-center justify-between rounded-md px-2.5 py-1.5 text-left text-sm transition-colors cursor-pointer ${
                                 isActive

@@ -89,6 +89,13 @@ public class ItemController {
         return itemService.updateChecklistItem(checkId, principal.id(), request);
     }
 
+    @DeleteMapping("/api/checklist/{checkId}")
+    public ResponseEntity<Void> deleteChecklistItem(@PathVariable UUID checkId,
+                                                    @AuthenticationPrincipal AuthenticatedUser principal) {
+        itemService.deleteChecklistItem(checkId, principal.id());
+        return ResponseEntity.noContent().build();
+    }
+
     @PostMapping("/api/items/{id}/comments")
     public ResponseEntity<CommentResponse> addComment(@PathVariable UUID id,
                                                       @AuthenticationPrincipal AuthenticatedUser principal,

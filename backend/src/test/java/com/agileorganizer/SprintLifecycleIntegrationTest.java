@@ -180,13 +180,29 @@ class SprintLifecycleIntegrationTest {
                 .andExpect(status().isConflict())
                 .andExpect(jsonPath("$.code").value("SPRINT_CLOSED_IMMUTABLE"));
 
-        // Cannot transition items in a CLOSED sprint -> 409 SPRINT_CLOSED_IMMUTABLE
+        // Cannot transition or delete items in a CLOSED sprint -> 409 SPRINT_CLOSED_IMMUTABLE
         mockMvc.perform(patch("/api/items/{id}/transition", doneItem)
                         .cookie(f.ownerCookie)
                         .contentType(MediaType.APPLICATION_JSON)
                         .content(objectMapper.writeValueAsString(Map.of("targetStatus", "IN_PROGRESS"))))
                 .andExpect(status().isConflict())
                 .andExpect(jsonPath("$.code").value("SPRINT_CLOSED_IMMUTABLE"));
+
+        mockMvc.perform(delete("/api/items/{id}", doneItem).cookie(f.ownerCookie))
+                .andExpect(status().isConflict())
+                .andExpect(jsonPath("$.code").value("SPRINT_CLOSED_IMMUTABLE"));
+
+        // Inverted scheduledEnd < scheduledStart rejected -> 400 VALIDATION_ERROR
+        mockMvc.perform(post("/api/projects/{id}/items", f.projectId)
+                        .cookie(f.ownerCookie)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(objectMapper.writeValueAsString(Map.of(
+                                "title", "Rango invertido",
+                                "scheduledStart", "2026-12-20T12:00:00Z",
+                                "scheduledEnd", "2026-12-20T09:00:00Z"
+                        ))))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.code").value("VALIDATION_ERROR"));
 
         // Carry-over to BACKLOG works too
         mockMvc.perform(post("/api/sprints/{id}/start", sprint2).cookie(f.smCookie))

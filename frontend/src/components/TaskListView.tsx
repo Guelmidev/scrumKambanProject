@@ -1,6 +1,7 @@
 import { useState } from 'react';
 import { AlertOctagon, ExternalLink } from 'lucide-react';
 import {
+  canManageItems,
   FIBONACCI_POINTS,
   getBoardColumns,
   isStoryPointsEnabled,
@@ -20,6 +21,8 @@ interface TaskListViewProps {
   project: Project;
   items: BacklogItem[];
   members: TeamMember[];
+  closedSprintIds?: Set<string>;
+  activeSprintIds?: Set<string>;
   onInlineUpdate: (item: BacklogItem, patch: UpdateItemRequest) => Promise<void>;
   onTransition: (item: BacklogItem, targetStatus: ItemStatus) => Promise<void>;
   onOpenItem: (itemId: string) => void;
@@ -31,11 +34,14 @@ export function TaskListView({
   project,
   items,
   members,
+  closedSprintIds,
+  activeSprintIds,
   onInlineUpdate,
   onTransition,
   onOpenItem,
 }: TaskListViewProps) {
   const showStoryPoints = isStoryPointsEnabled(project.methodology);
+  const canEdit = canManageItems(project.myRole);
   const statuses: ItemStatus[] = ['BACKLOG', ...getBoardColumns(project.methodology, project.simpleUseInReview)];
 
   const [editingTitleId, setEditingTitleId] = useState<string | null>(null);
@@ -73,7 +79,12 @@ export function TaskListView({
               </td>
             </tr>
           ) : (
-            items.map((item) => (
+            items.map((item) => {
+              const isClosedSprint = Boolean(item.sprintId && closedSprintIds?.has(item.sprintId));
+              const isActiveSprint = Boolean(item.sprintId && activeSprintIds?.has(item.sprintId));
+              const canEditFields = canEdit && !isClosedSprint;
+              const canEditPoints = !isClosedSprint && (canEdit || !isActiveSprint);
+              return (
               <tr key={item.id} className="transition-colors hover:bg-app/60">
                 <td className="px-3 py-2 font-mono text-xs text-text-secondary">
                   <div className="flex items-center gap-1.5">
@@ -88,7 +99,7 @@ export function TaskListView({
                 </td>
 
                 <td className="px-3 py-2">
-                  {editingTitleId === item.id ? (
+                  {editingTitleId === item.id && canEditFields ? (
                     <input
                       type="text"
                       autoFocus
@@ -104,7 +115,7 @@ export function TaskListView({
                       }}
                       className="w-full rounded border border-accent bg-app px-2 py-1 text-sm text-text-primary outline-none"
                     />
-                  ) : (
+                  ) : canEditFields ? (
                     <button
                       type="button"
                       onClick={() => {
@@ -119,12 +130,25 @@ export function TaskListView({
                     >
                       {item.title}
                     </button>
+                  ) : (
+                    <button
+                      type="button"
+                      onClick={() => onOpenItem(item.id)}
+                      className={`w-full rounded px-1 py-0.5 text-left text-sm transition-colors hover:text-accent cursor-pointer ${
+                        item.status === 'DONE'
+                          ? 'text-text-secondary line-through'
+                          : 'font-medium text-text-primary'
+                      }`}
+                    >
+                      {item.title}
+                    </button>
                   )}
                 </td>
 
                 <td className="px-3 py-2">
                   <select
                     value={item.status}
+                    disabled={isClosedSprint}
                     onChange={(e) => {
                       const next = e.target.value as ItemStatus;
                       if (next !== item.status) {
@@ -132,7 +156,7 @@ export function TaskListView({
                       }
                     }}
                     aria-label={`Estado de ${item.itemKey}`}
-                    className="w-full rounded-md border border-transparent bg-transparent px-1.5 py-1 text-xs font-medium text-text-primary outline-none transition-colors hover:border-border-subtle hover:bg-app/80 focus:border-accent focus:bg-app cursor-pointer"
+                    className="w-full rounded-md border border-transparent bg-transparent px-1.5 py-1 text-xs font-medium text-text-primary outline-none transition-colors hover:border-border-subtle hover:bg-app/80 focus:border-accent focus:bg-app cursor-pointer disabled:cursor-not-allowed disabled:opacity-60"
                   >
                     {statuses.map((st) => (
                       <option key={st} value={st}>
@@ -145,6 +169,7 @@ export function TaskListView({
                 <td className="px-3 py-2">
                   <select
                     value={item.assigneeId ?? ''}
+                    disabled={!canEditFields}
                     onChange={(e) => {
                       const val = e.target.value;
                       if (!val) {
@@ -154,7 +179,7 @@ export function TaskListView({
                       }
                     }}
                     aria-label={`Responsable de ${item.itemKey}`}
-                    className="w-full rounded-md border border-transparent bg-transparent px-1.5 py-1 text-xs text-text-primary outline-none transition-colors hover:border-border-subtle hover:bg-app/80 focus:border-accent focus:bg-app cursor-pointer"
+                    className="w-full rounded-md border border-transparent bg-transparent px-1.5 py-1 text-xs text-text-primary outline-none transition-colors hover:border-border-subtle hover:bg-app/80 focus:border-accent focus:bg-app cursor-pointer disabled:cursor-not-allowed disabled:opacity-60"
                   >
                     <option value="">Sin asignar</option>
                     {members.map((member) => (
@@ -169,13 +194,19 @@ export function TaskListView({
                   <td className="px-3 py-2">
                     <select
                       value={item.storyPoints ?? ''}
+                      disabled={!canEditPoints}
                       onChange={(e) => {
                         const raw = e.target.value;
-                        if (!raw) return;
+                        if (!raw) {
+                          if (item.storyPoints !== null && item.storyPoints !== undefined) {
+                            void onInlineUpdate(item, { clearStoryPoints: true });
+                          }
+                          return;
+                        }
                         void onInlineUpdate(item, { storyPoints: Number(raw) });
                       }}
                       aria-label={`Puntos de ${item.itemKey}`}
-                      className="w-full rounded-md border border-transparent bg-transparent px-1.5 py-1 text-xs tabular-nums text-text-primary outline-none transition-colors hover:border-border-subtle focus:border-accent focus:bg-app cursor-pointer"
+                      className="w-full rounded-md border border-transparent bg-transparent px-1.5 py-1 text-xs tabular-nums text-text-primary outline-none transition-colors hover:border-border-subtle focus:border-accent focus:bg-app cursor-pointer disabled:cursor-not-allowed disabled:opacity-60"
                     >
                       <option value="">—</option>
                       {FIBONACCI_POINTS.map((pt) => (
@@ -190,11 +221,12 @@ export function TaskListView({
                 <td className="px-3 py-2">
                   <select
                     value={item.priority}
+                    disabled={!canEditFields}
                     onChange={(e) =>
                       void onInlineUpdate(item, { priority: e.target.value as Priority })
                     }
                     aria-label={`Prioridad de ${item.itemKey}`}
-                    className="w-full rounded-md border border-transparent bg-transparent px-1.5 py-1 text-xs text-text-primary outline-none transition-colors hover:border-border-subtle hover:bg-app/80 focus:border-accent focus:bg-app cursor-pointer"
+                    className="w-full rounded-md border border-transparent bg-transparent px-1.5 py-1 text-xs text-text-primary outline-none transition-colors hover:border-border-subtle hover:bg-app/80 focus:border-accent focus:bg-app cursor-pointer disabled:cursor-not-allowed disabled:opacity-60"
                   >
                     {PRIORITIES.map((p) => (
                       <option key={p} value={p}>
@@ -216,7 +248,8 @@ export function TaskListView({
                   </button>
                 </td>
               </tr>
-            ))
+              );
+            })
           )}
         </tbody>
       </table>

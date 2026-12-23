@@ -112,8 +112,10 @@ public class MediaController {
     }
 
     @GetMapping("/api/media/files/{storageKey}")
-    public ResponseEntity<Resource> getBrandingFile(@PathVariable String storageKey) {
-        MediaService.DownloadedFile file = mediaService.loadPublicBrandingFile(storageKey);
+    public ResponseEntity<Resource> getBrandingFile(
+            @PathVariable String storageKey,
+            @AuthenticationPrincipal AuthenticatedUser principal) {
+        MediaService.DownloadedFile file = mediaService.loadBrandingFile(storageKey, principal.id());
         return ResponseEntity.ok()
                 .contentType(MediaType.parseMediaType(file.mimeType()))
                 .cacheControl(CacheControl.maxAge(1, TimeUnit.HOURS).cachePrivate())

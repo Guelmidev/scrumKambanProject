@@ -181,12 +181,24 @@ export function KanbanCard({
             ) : null}
 
             <div className="mt-2.5 flex items-center justify-between gap-2">
-              <div className="flex items-center gap-2">
+              <div className="flex flex-wrap items-center gap-2">
                 <span className="font-mono text-[11px] text-text-secondary">{item.itemKey}</span>
                 {showStoryPoints && item.storyPoints !== null && item.storyPoints !== undefined && (
                   <span className="text-[11px] font-medium tabular-nums text-text-secondary">
                     {item.storyPoints}p
                   </span>
+                )}
+                {item.latestCommitUrl && (
+                  <a
+                    href={item.latestCommitUrl}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    onClick={(e) => e.stopPropagation()}
+                    className="inline-flex items-center gap-0.5 rounded border border-border-subtle bg-app px-1.5 py-0.5 text-[10px] font-medium text-text-primary transition-colors hover:border-accent hover:text-accent"
+                  >
+                    Ver código
+                    <ExternalLink className="h-2.5 w-2.5 shrink-0 opacity-70" />
+                  </a>
                 )}
                 {(item.openBlockerCount ?? 0) > 0 && (
                   <span

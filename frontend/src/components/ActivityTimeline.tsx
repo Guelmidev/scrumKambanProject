@@ -93,7 +93,7 @@ export function ActivityTimeline({
                   <>
                     {' '}
                     <Link
-                      to={`/board?item=${entry.itemId}`}
+                      to={entry.projectId ? `/projects/${entry.projectId}/board?item=${entry.itemId}` : `/board?item=${entry.itemId}`}
                       className="inline-flex items-center gap-1 rounded border border-border-subtle bg-app px-1.5 py-0.5 font-mono text-[10px] font-medium text-text-primary hover:border-accent hover:text-accent"
                     >
                       <Icon className="h-2.5 w-2.5" />

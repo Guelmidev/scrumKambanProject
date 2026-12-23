@@ -6,6 +6,7 @@ import com.agileorganizer.item.ItemStatus;
 import com.agileorganizer.item.ItemType;
 
 import java.time.Instant;
+import java.time.LocalDate;
 import java.util.UUID;
 
 public record CalendarEntryResponse(
@@ -25,6 +26,7 @@ public record CalendarEntryResponse(
         Instant startAt,
         Instant endAt,
         RecurrenceRule recurrenceRule,
+        LocalDate recurrenceUntil,
         String color,
         String latestCommitUrl,
         boolean hasSuggestedCommits

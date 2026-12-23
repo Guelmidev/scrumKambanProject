@@ -22,6 +22,7 @@ import type {
   CreateRetroNoteRequest,
   CreateSprintRequest,
   CreateTeamRequest,
+  DailyStandupResponse,
   FlowMetrics,
   GitHubDeliveryRow,
   GitHubDryRunResult,
@@ -46,6 +47,7 @@ import type {
   UpdateMemberRoleRequest,
   UpdateProfileRequest,
   UpdateProjectSettingsRequest,
+  UpdateSprintRequest,
   UserProfile,
 } from '../types/api';
 
@@ -247,6 +249,12 @@ export const projectApi = {
       method: 'GET',
     });
   },
+  getDailyStandup(projectId: string, scope: 'me' | 'team' = 'me') {
+    return apiRequest<DailyStandupResponse>(
+      `/api/projects/${projectId}/daily-standup?scope=${scope}`,
+      { method: 'GET' }
+    );
+  },
 };
 
 export const itemApi = {
@@ -299,6 +307,11 @@ export const itemApi = {
     return apiRequest<ChecklistItem>(`/api/checklist/${checkId}`, {
       method: 'PATCH',
       body: JSON.stringify(data),
+    });
+  },
+  deleteChecklistItem(checkId: string) {
+    return apiRequest<void>(`/api/checklist/${checkId}`, {
+      method: 'DELETE',
     });
   },
   addComment(id: string, data: CreateCommentRequest) {
@@ -376,6 +389,17 @@ export const sprintApi = {
       body: JSON.stringify(data),
     });
   },
+  updateSprint(sprintId: string, data: UpdateSprintRequest) {
+    return apiRequest<Sprint>(`/api/sprints/${sprintId}`, {
+      method: 'PATCH',
+      body: JSON.stringify(data),
+    });
+  },
+  deleteSprint(sprintId: string) {
+    return apiRequest<void>(`/api/sprints/${sprintId}`, {
+      method: 'DELETE',
+    });
+  },
   startSprint(sprintId: string) {
     return apiRequest<Sprint>(`/api/sprints/${sprintId}/start`, {
       method: 'POST',
@@ -444,6 +468,11 @@ export const notificationApi = {
   },
   markAsRead(id: string) {
     return apiRequest<NotificationItem>(`/api/notifications/${id}/read`, {
+      method: 'PATCH',
+    });
+  },
+  markAllAsRead() {
+    return apiRequest<{ updatedCount: number }>('/api/notifications/read-all', {
       method: 'PATCH',
     });
   },

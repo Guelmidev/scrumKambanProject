@@ -19,6 +19,8 @@ import com.agileorganizer.project.Project;
 import com.agileorganizer.project.ProjectRepository;
 import com.agileorganizer.realtime.RealtimeHub;
 import com.agileorganizer.security.TeamAccessGuard;
+import com.agileorganizer.sprint.SprintRepository;
+import com.agileorganizer.sprint.SprintStatus;
 import com.agileorganizer.team.TeamMember;
 import com.agileorganizer.team.TeamMemberRepository;
 import com.agileorganizer.team.TeamRole;
@@ -52,6 +54,7 @@ public class GitHubWebhookService {
     private final AuditLogService auditLogService;
     private final NotificationService notificationService;
     private final TeamAccessGuard teamAccessGuard;
+    private final SprintRepository sprintRepository;
     private final ItemService itemService;
     private final RealtimeHub realtimeHub;
     private final ExternalChatWebhookService externalChatWebhookService;
@@ -66,6 +69,7 @@ public class GitHubWebhookService {
                                 AuditLogService auditLogService,
                                 NotificationService notificationService,
                                 TeamAccessGuard teamAccessGuard,
+                                SprintRepository sprintRepository,
                                 ItemService itemService,
                                 RealtimeHub realtimeHub,
                                 ExternalChatWebhookService externalChatWebhookService,
@@ -79,6 +83,7 @@ public class GitHubWebhookService {
         this.auditLogService = auditLogService;
         this.notificationService = notificationService;
         this.teamAccessGuard = teamAccessGuard;
+        this.sprintRepository = sprintRepository;
         this.itemService = itemService;
         this.realtimeHub = realtimeHub;
         this.externalChatWebhookService = externalChatWebhookService;
@@ -257,6 +262,7 @@ public class GitHubWebhookService {
                 ));
 
         TeamAccessGuard.ProjectContext ctx = teamAccessGuard.requireProjectMembership(item.getProject().getId(), userId);
+        ensureSprintNotClosed(item.getSprintId());
         Project project = ctx.project();
         User actor = ctx.membership().getUser();
 
@@ -304,6 +310,7 @@ public class GitHubWebhookService {
                 ));
 
         TeamAccessGuard.ProjectContext ctx = teamAccessGuard.requireProjectMembership(item.getProject().getId(), userId);
+        ensureSprintNotClosed(item.getSprintId());
         Project project = ctx.project();
         User actor = ctx.membership().getUser();
 
@@ -429,6 +436,9 @@ public class GitHubWebhookService {
                                                 User actor,
                                                 List<TeamMember> teamMembers) {
         if (!Boolean.TRUE.equals(project.getAutoMoveToReviewOnPush())) {
+            return AutoMoveOutcome.SKIPPED;
+        }
+        if (isSprintClosed(item.getSprintId())) {
             return AutoMoveOutcome.SKIPPED;
         }
         ItemStatus currentStatus = item.getStatus();
@@ -623,6 +633,23 @@ public class GitHubWebhookService {
             return null;
         }
         return value.length() <= maxLen ? value : value.substring(0, maxLen);
+    }
+
+    private boolean isSprintClosed(UUID sprintId) {
+        return sprintId != null && sprintRepository.findById(sprintId)
+                .map(s -> s.getStatus() == SprintStatus.CLOSED)
+                .orElse(false);
+    }
+
+    private void ensureSprintNotClosed(UUID sprintId) {
+        if (isSprintClosed(sprintId)) {
+            throw new BusinessException(
+                    HttpStatus.CONFLICT,
+                    "SPRINT_CLOSED_IMMUTABLE",
+                    "Un sprint cerrado es inmutable y sus tareas no pueden modificarse.",
+                    "Crea un nuevo sprint planificado o trabaja en el sprint activo."
+            );
+        }
     }
 
     private enum AutoMoveOutcome {

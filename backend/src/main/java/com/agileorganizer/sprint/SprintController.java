@@ -34,6 +34,20 @@ public class SprintController {
                 .body(sprintService.createSprint(projectId, principal.id(), request));
     }
 
+    @PatchMapping("/api/sprints/{sprintId}")
+    public SprintResponse updateSprint(@PathVariable UUID sprintId,
+                                       @AuthenticationPrincipal AuthenticatedUser principal,
+                                       @Valid @RequestBody UpdateSprintRequest request) {
+        return sprintService.updateSprint(sprintId, principal.id(), request);
+    }
+
+    @DeleteMapping("/api/sprints/{sprintId}")
+    public ResponseEntity<Void> deleteSprint(@PathVariable UUID sprintId,
+                                             @AuthenticationPrincipal AuthenticatedUser principal) {
+        sprintService.deleteSprint(sprintId, principal.id());
+        return ResponseEntity.noContent().build();
+    }
+
     @PostMapping("/api/sprints/{sprintId}/start")
     public SprintResponse startSprint(@PathVariable UUID sprintId,
                                       @AuthenticationPrincipal AuthenticatedUser principal) {

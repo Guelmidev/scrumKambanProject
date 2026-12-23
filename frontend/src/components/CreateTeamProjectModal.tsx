@@ -1,4 +1,5 @@
 import { useEffect, useState, type FormEvent } from 'react';
+import { useNavigate } from 'react-router-dom';
 import { Check, Copy, Loader2, X } from 'lucide-react';
 import { useWorkspace } from '../context/WorkspaceContext';
 import { useToast } from './ToastProvider';
@@ -27,12 +28,14 @@ const METHODOLOGY_OPTIONS: {
 ];
 
 export function CreateTeamProjectModal() {
+  const navigate = useNavigate();
   const {
     teams,
     selectedTeamId,
     modalMode,
     closeModal,
     openModal,
+    selectProject,
     createTeam,
     createProject,
     acceptInvitation,
@@ -249,7 +252,12 @@ export function CreateTeamProjectModal() {
             <div className="flex justify-end">
               <button
                 type="button"
-                onClick={closeModal}
+                onClick={() => {
+                  const projectId = createdProject.id;
+                  selectProject(projectId);
+                  closeModal();
+                  navigate(`/projects/${projectId}/board`);
+                }}
                 className="rounded-md bg-accent px-4 py-2 text-sm font-medium text-white transition-colors hover:bg-accent-hover cursor-pointer"
               >
                 Ir al proyecto

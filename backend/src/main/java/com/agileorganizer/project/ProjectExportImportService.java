@@ -5,6 +5,7 @@ import com.agileorganizer.exception.BusinessException;
 import com.agileorganizer.item.*;
 import com.agileorganizer.item.dto.BacklogItemResponse;
 import com.agileorganizer.project.dto.ImportItemsResponse;
+import com.agileorganizer.realtime.RealtimeHub;
 import com.agileorganizer.security.TeamAccessGuard;
 import com.agileorganizer.team.TeamRole;
 import com.agileorganizer.user.User;
@@ -21,12 +22,14 @@ import java.util.*;
 public class ProjectExportImportService {
 
     private static final Set<Integer> VALID_STORY_POINTS = Set.of(1, 2, 3, 5, 8, 13);
+    private static final int MAX_IMPORT_ROWS = 500;
 
     private final BacklogItemRepository backlogItemRepository;
     private final ChecklistItemRepository checklistItemRepository;
     private final ProjectRepository projectRepository;
     private final TeamAccessGuard teamAccessGuard;
     private final AuditLogService auditLogService;
+    private final RealtimeHub realtimeHub;
     private final ObjectMapper objectMapper;
 
     public ProjectExportImportService(BacklogItemRepository backlogItemRepository,
@@ -34,12 +37,14 @@ public class ProjectExportImportService {
                                       ProjectRepository projectRepository,
                                       TeamAccessGuard teamAccessGuard,
                                       AuditLogService auditLogService,
+                                      RealtimeHub realtimeHub,
                                       ObjectMapper objectMapper) {
         this.backlogItemRepository = backlogItemRepository;
         this.checklistItemRepository = checklistItemRepository;
         this.projectRepository = projectRepository;
         this.teamAccessGuard = teamAccessGuard;
         this.auditLogService = auditLogService;
+        this.realtimeHub = realtimeHub;
         this.objectMapper = objectMapper;
     }
 
@@ -126,8 +131,24 @@ public class ProjectExportImportService {
                     "Asegúrate de incluir al menos una fila con campo 'title'."
             );
         }
+        if (rows.size() > MAX_IMPORT_ROWS) {
+            throw new BusinessException(
+                    HttpStatus.BAD_REQUEST,
+                    "VALIDATION_ERROR",
+                    "Demasiadas tareas en una sola importación (máximo " + MAX_IMPORT_ROWS + ").",
+                    "Divide el archivo en lotes de hasta " + MAX_IMPORT_ROWS + " tareas."
+            );
+        }
 
         List<BacklogItemResponse> createdResponses = new ArrayList<>();
+        Project lockedProject = projectRepository.findByIdForUpdate(project.getId())
+                .orElseThrow(() -> new BusinessException(
+                        HttpStatus.NOT_FOUND,
+                        "RESOURCE_NOT_FOUND",
+                        "Proyecto no encontrado.",
+                        "Verifica que el proyecto exista o recarga la página."
+                ));
+        project = lockedProject;
         int seq = project.getItemSequence();
         for (ParsedRow row : rows) {
             if (row.title == null || row.title.isBlank()) {
@@ -176,6 +197,8 @@ public class ProjectExportImportService {
 
         project.setItemSequence(seq);
         projectRepository.save(project);
+        realtimeHub.publishToProject(project.getId(), "board:changed",
+                Map.of("action", "imported", "count", createdResponses.size()));
 
         return new ImportItemsResponse(createdResponses.size(), createdResponses);
     }
@@ -229,21 +252,21 @@ public class ProjectExportImportService {
     }
 
     private List<ParsedRow> parseCsv(String csv) {
-        String[] lines = csv.split("\\r?\\n");
-        if (lines.length < 2) {
+        List<List<String>> records = parseCsvRecords(csv);
+        if (records.size() < 2) {
             return List.of();
         }
-        List<String> headers = splitCsvLine(lines[0]).stream()
+        List<String> headers = records.get(0).stream()
                 .map(h -> h.trim().toLowerCase(Locale.ROOT))
                 .toList();
 
         List<ParsedRow> rows = new ArrayList<>();
-        for (int i = 1; i < lines.length; i++) {
-            String line = lines[i].trim();
-            if (line.isEmpty()) {
+        for (int i = 1; i < records.size(); i++) {
+            List<String> values = records.get(i);
+            boolean allBlank = values.stream().allMatch(v -> v == null || v.trim().isEmpty());
+            if (allBlank) {
                 continue;
             }
-            List<String> values = splitCsvLine(lines[i]);
             Map<String, String> map = new HashMap<>();
             for (int c = 0; c < headers.size() && c < values.size(); c++) {
                 map.put(headers.get(c), values.get(c).trim());
@@ -281,46 +304,66 @@ public class ProjectExportImportService {
         return rows;
     }
 
-    private List<String> splitCsvLine(String line) {
-        List<String> result = new ArrayList<>();
-        StringBuilder current = new StringBuilder();
+    private List<List<String>> parseCsvRecords(String csv) {
+        List<List<String>> records = new ArrayList<>();
+        List<String> currentRow = new ArrayList<>();
+        StringBuilder currentField = new StringBuilder();
         boolean inQuotes = false;
-        for (int i = 0; i < line.length(); i++) {
-            char ch = line.charAt(i);
+
+        for (int i = 0; i < csv.length(); i++) {
+            char ch = csv.charAt(i);
             if (inQuotes) {
                 if (ch == '"') {
-                    if (i + 1 < line.length() && line.charAt(i + 1) == '"') {
-                        current.append('"');
+                    if (i + 1 < csv.length() && csv.charAt(i + 1) == '"') {
+                        currentField.append('"');
                         i++;
                     } else {
                         inQuotes = false;
                     }
                 } else {
-                    current.append(ch);
+                    currentField.append(ch);
                 }
             } else {
                 if (ch == '"') {
                     inQuotes = true;
                 } else if (ch == ',') {
-                    result.add(current.toString());
-                    current.setLength(0);
+                    currentRow.add(currentField.toString());
+                    currentField.setLength(0);
+                } else if (ch == '\r' || ch == '\n') {
+                    if (ch == '\r' && i + 1 < csv.length() && csv.charAt(i + 1) == '\n') {
+                        i++;
+                    }
+                    currentRow.add(currentField.toString());
+                    currentField.setLength(0);
+                    records.add(currentRow);
+                    currentRow = new ArrayList<>();
                 } else {
-                    current.append(ch);
+                    currentField.append(ch);
                 }
             }
         }
-        result.add(current.toString());
-        return result;
+        if (currentField.length() > 0 || !currentRow.isEmpty()) {
+            currentRow.add(currentField.toString());
+            records.add(currentRow);
+        }
+        return records;
     }
 
     private String csvEscape(String value) {
         if (value == null) {
             return "";
         }
-        if (value.contains(",") || value.contains("\"") || value.contains("\n") || value.contains("\r")) {
-            return "\"" + value.replace("\"", "\"\"") + "\"";
+        String safe = value;
+        if (!safe.isEmpty()) {
+            char first = safe.charAt(0);
+            if (first == '=' || first == '+' || first == '-' || first == '@' || first == '\t' || first == '\r') {
+                safe = "'" + safe;
+            }
         }
-        return value;
+        if (safe.contains(",") || safe.contains("\"") || safe.contains("\n") || safe.contains("\r")) {
+            return "\"" + safe.replace("\"", "\"\"") + "\"";
+        }
+        return safe;
     }
 
     private String textOrNull(JsonNode node, String field) {

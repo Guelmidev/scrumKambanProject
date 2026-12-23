@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState, type FormEvent } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent } from 'react';
 import { Link } from 'react-router-dom';
 import {
   AlertOctagon,
@@ -60,10 +60,14 @@ export function BacklogPage() {
   const showPoints = selectedProject ? isStoryPointsEnabled(selectedProject.methodology) : false;
   const canEdit = canManageItems(selectedProject?.myRole);
 
+  const loadReqIdRef = useRef(0);
+
   const loadData = useCallback(async () => {
+    const reqId = ++loadReqIdRef.current;
     if (!selectedProject?.id) {
       setItems([]);
       setSprints([]);
+      setLoading(false);
       return;
     }
     setLoading(true);
@@ -72,14 +76,24 @@ export function BacklogPage() {
         itemApi.listItems(selectedProject.id),
         isScrum ? sprintApi.listSprints(selectedProject.id) : Promise.resolve([]),
       ]);
+      if (reqId !== loadReqIdRef.current) return;
       setItems(itemsData);
       setSprints(sprintsData);
     } catch (err) {
+      if (reqId !== loadReqIdRef.current) return;
       showError(err, 'No se pudo cargar el backlog.');
     } finally {
-      setLoading(false);
+      if (reqId === loadReqIdRef.current) {
+        setLoading(false);
+      }
     }
   }, [selectedProject?.id, isScrum, showError]);
+
+  useEffect(() => {
+    setNewSprintId('');
+    setSelectedIds([]);
+    setScopeFilter('ALL');
+  }, [selectedProject?.id]);
 
   useEffect(() => {
     void loadData();
@@ -89,6 +103,16 @@ export function BacklogPage() {
     () => sprints.filter((s) => s.status === 'PLANNED'),
     [sprints]
   );
+
+  useEffect(() => {
+    if (
+      scopeFilter !== 'ALL' &&
+      scopeFilter !== 'BACKLOG_ONLY' &&
+      !plannedSprints.some((s) => s.id === scopeFilter)
+    ) {
+      setScopeFilter('ALL');
+    }
+  }, [scopeFilter, plannedSprints]);
 
   const assignableSprints = useMemo(
     () => sprints.filter((s) => s.status === 'PLANNED' || s.status === 'ACTIVE'),
@@ -169,9 +193,21 @@ export function BacklogPage() {
     }
   };
 
-  // RBAC: send ONLY storyPoints and version so DEV can estimate without FORBIDDEN_ROLE
+  // RBAC: send ONLY storyPoints/clearStoryPoints and version so DEV can estimate without FORBIDDEN_ROLE
   const handleChangePoints = async (item: BacklogItem, rawValue: string) => {
-    if (!rawValue) return;
+    if (!rawValue) {
+      if (item.storyPoints === null || item.storyPoints === undefined) return;
+      try {
+        const updated = await itemApi.updateItem(item.id, {
+          clearStoryPoints: true,
+          version: item.version,
+        });
+        setItems((prev) => prev.map((it) => (it.id === updated.id ? updated : it)));
+      } catch (err) {
+        showError(err, 'No se pudo limpiar la estimación.');
+      }
+      return;
+    }
     const points = Number(rawValue);
     try {
       const updated = await itemApi.updateItem(item.id, {
@@ -233,15 +269,35 @@ export function BacklogPage() {
     setBulkBusy(true);
     try {
       const targets = backlogItems.filter((it) => selectedIds.includes(it.id));
-      const updatedList = await Promise.all(
+      const results = await Promise.allSettled(
         targets.map((it) => itemApi.updateItem(it.id, { ...patch, version: it.version }))
       );
-      const byId = new Map(updatedList.map((u) => [u.id, u]));
-      setItems((prev) => prev.map((it) => byId.get(it.id) ?? it));
-      setSelectedIds([]);
-      showSuccess(`${updatedList.length} tareas actualizadas (${label}).`);
-    } catch (err) {
-      showError(err, 'No se pudieron actualizar las tareas seleccionadas.');
+      const succeeded: BacklogItem[] = [];
+      let firstError: unknown = null;
+      let failedCount = 0;
+      for (const res of results) {
+        if (res.status === 'fulfilled') {
+          succeeded.push(res.value);
+        } else {
+          failedCount++;
+          if (firstError === null) firstError = res.reason;
+        }
+      }
+      if (succeeded.length > 0) {
+        const byId = new Map(succeeded.map((u) => [u.id, u]));
+        setItems((prev) => prev.map((it) => byId.get(it.id) ?? it));
+      }
+      if (failedCount === 0) {
+        setSelectedIds([]);
+        showSuccess(`${succeeded.length} tareas actualizadas (${label}).`);
+      } else {
+        setSelectedIds((prev) => prev.filter((id) => !succeeded.some((u) => u.id === id)));
+        showError(
+          firstError,
+          `${succeeded.length} actualizadas y ${failedCount} fallaron (${label}). Recarga para sincronizar.`
+        );
+        void loadData();
+      }
     } finally {
       setBulkBusy(false);
     }
@@ -503,7 +559,9 @@ export function BacklogPage() {
             <p className="text-sm font-medium text-text-primary">No hay tareas en esta vista</p>
             <p className="mt-1 text-xs text-text-secondary">
               {canEdit
-                ? 'Usa el botón «Nueva tarea» para añadir items y estimarlos antes de planificar el sprint.'
+                ? isScrum
+                  ? 'Usa el botón «Nueva tarea» para añadir items y estimarlos antes de planificar el sprint.'
+                  : 'Usa el botón «Nueva tarea» para añadir items pendientes antes de moverlos al tablero.'
                 : 'No se encontraron tareas con los filtros actuales.'}
             </p>
           </div>
@@ -512,7 +570,7 @@ export function BacklogPage() {
             <thead>
               <tr className="border-b border-border-subtle bg-app/70 text-[11px] font-semibold uppercase tracking-wide text-text-secondary">
                 {canEdit && (
-                  <th className="w-10 px-3 py-2.5">
+                  <th className="w-8 px-2 py-2.5">
                     <input
                       type="checkbox"
                       checked={allSelected}
@@ -524,15 +582,15 @@ export function BacklogPage() {
                     />
                   </th>
                 )}
-                {canEdit && <th className="w-16 px-3 py-2.5">Orden</th>}
-                <th className="w-24 px-3 py-2.5">Clave</th>
-                <th className="px-3 py-2.5">Título</th>
-                <th className="w-24 px-3 py-2.5">Tipo</th>
-                <th className="w-24 px-3 py-2.5">Prioridad</th>
-                <th className="w-28 px-3 py-2.5">Estado</th>
-                {showPoints && <th className="w-28 px-3 py-2.5">Puntos</th>}
-                {isScrum && <th className="w-44 px-3 py-2.5">Sprint</th>}
-                <th className="w-32 px-3 py-2.5">Responsable</th>
+                {canEdit && <th className="w-14 px-2 py-2.5">Orden</th>}
+                <th className="w-20 px-2 py-2.5">Clave</th>
+                <th className="min-w-[220px] px-3 py-2.5">Título</th>
+                <th className="w-20 px-2 py-2.5">Tipo</th>
+                <th className="w-20 px-2 py-2.5">Prioridad</th>
+                <th className="w-24 px-2 py-2.5">Estado</th>
+                {showPoints && <th className="w-20 px-2 py-2.5">Puntos</th>}
+                {isScrum && <th className="w-36 px-2 py-2.5">Sprint</th>}
+                <th className="w-32 px-2 py-2.5">Responsable</th>
               </tr>
             </thead>
             <tbody className="divide-y divide-border-subtle">

@@ -166,6 +166,51 @@ class RealtimeChatAndMentionsTest {
     }
 
     @Test
+    void localAndLanOriginsCanPostChatAndMarkReadClearsUnreadCount() throws Exception {
+        Fixture f = setupTwoMemberTeam();
+
+        // Send from 127.0.0.1 origin (previously rejected with 403 Invalid CORS request)
+        mockMvc.perform(post("/api/teams/{id}/chat/messages", f.teamId)
+                        .cookie(f.ownerCookie)
+                        .header("Origin", "http://127.0.0.1:5173")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(objectMapper.writeValueAsString(Map.of(
+                                "channelType", "TEAM",
+                                "content", "Mensaje desde 127.0.0.1"
+                        ))))
+                .andExpect(status().isCreated());
+
+        // Send from LAN IP origin
+        mockMvc.perform(post("/api/teams/{id}/chat/messages", f.teamId)
+                        .cookie(f.ownerCookie)
+                        .header("Origin", "http://192.168.1.25:5173")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(objectMapper.writeValueAsString(Map.of(
+                                "channelType", "TEAM",
+                                "content", "Mensaje desde LAN"
+                        ))))
+                .andExpect(status().isCreated());
+
+        // Dev sees 2 unread messages in TEAM
+        mockMvc.perform(get("/api/teams/{id}/chat/unread", f.teamId).cookie(f.devCookie))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.totalUnread").value(2))
+                .andExpect(jsonPath("$.byScope.TEAM").value(2));
+
+        // Dev marks TEAM read from LAN origin -> unread becomes 0
+        mockMvc.perform(post("/api/teams/{id}/chat/read", f.teamId)
+                        .cookie(f.devCookie)
+                        .header("Origin", "http://192.168.1.25:5173")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(objectMapper.writeValueAsString(Map.of("channelType", "TEAM"))))
+                .andExpect(status().isNoContent());
+
+        mockMvc.perform(get("/api/teams/{id}/chat/unread", f.teamId).cookie(f.devCookie))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.totalUnread").value(0));
+    }
+
+    @Test
     void projectChatCustomChannelsPrivateVisibilityAndDeleteProject() throws Exception {
         Fixture f = setupTwoMemberTeam();
 
@@ -287,6 +332,8 @@ class RealtimeChatAndMentionsTest {
                 "http://127.0.0.1:8080/internal",
                 "https://169.254.169.254/latest/meta-data/",
                 "https://10.0.0.1/hook",
+                "https://100.64.0.1/hook",
+                "https://[::ffff:127.0.0.1]/hook",
                 "http://hooks.slack.com/services/TEST/TEST/TEST"
         }) {
             mockMvc.perform(patch("/api/projects/{id}/settings", f.projectId)

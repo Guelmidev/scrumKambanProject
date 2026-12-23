@@ -66,10 +66,18 @@ class MediaAndWorkflowIntegrationTest {
                 .andExpect(status().isBadRequest())
                 .andExpect(jsonPath("$.code").value("UNSUPPORTED_MEDIA_TYPE"));
 
-        // Upload valid PNG
+        // Reject bogus commentId on attachment upload
         MockMultipartFile pngFile = new MockMultipartFile(
                 "file", "captura.png", "image/png", VALID_PNG
         );
+        mockMvc.perform(multipart("/api/items/{id}/attachments", itemId)
+                        .file(pngFile)
+                        .param("commentId", UUID.randomUUID().toString())
+                        .cookie(f.ownerCookie))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.code").value("VALIDATION_ERROR"));
+
+        // Upload valid PNG
         MvcResult uploadRes = mockMvc.perform(multipart("/api/items/{id}/attachments", itemId)
                         .file(pngFile)
                         .cookie(f.ownerCookie))

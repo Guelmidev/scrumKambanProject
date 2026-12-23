@@ -89,6 +89,7 @@ public class CalendarService {
                         occ.startAt(),
                         occ.endAt(),
                         event.getRecurrenceRule(),
+                        event.getRecurrenceUntil(),
                         event.getColor(),
                         null,
                         false
@@ -154,6 +155,7 @@ public class CalendarService {
                         itemStart,
                         itemEnd,
                         RecurrenceRule.NONE,
+                        null,
                         resolveTaskColor(item),
                         latestCommitUrl,
                         hasSuggested
@@ -171,6 +173,8 @@ public class CalendarService {
     public CalendarEventResponse createEvent(UUID projectId, UUID userId, CreateCalendarEventRequest request) {
         TeamAccessGuard.ProjectContext ctx = teamAccessGuard.requireProjectMembership(projectId, userId);
         validateTimeRange(request.startAt(), request.endAt());
+        RecurrenceRule rule = request.recurrenceRule() != null ? request.recurrenceRule() : RecurrenceRule.NONE;
+        validateRecurrence(rule, request.startAt(), request.recurrenceUntil());
 
         CalendarEvent event = new CalendarEvent();
         event.setProject(ctx.project());
@@ -183,13 +187,21 @@ public class CalendarService {
                             "Sprint no encontrado en este proyecto.",
                             "Verifica el identificador del sprint."
                     ));
+            if (sprint.getStatus() == SprintStatus.CLOSED) {
+                throw new BusinessException(
+                        HttpStatus.CONFLICT,
+                        "SPRINT_CLOSED_IMMUTABLE",
+                        "No se pueden añadir eventos a un sprint cerrado.",
+                        "Crea el evento en el sprint activo o sin asociar a un sprint."
+                );
+            }
             event.setSprint(sprint);
         }
         event.setTitle(request.title().trim());
         event.setType(request.type());
         event.setStartAt(request.startAt());
         event.setEndAt(request.endAt());
-        event.setRecurrenceRule(request.recurrenceRule() != null ? request.recurrenceRule() : RecurrenceRule.NONE);
+        event.setRecurrenceRule(rule);
         event.setRecurrenceUntil(request.recurrenceUntil());
         event.setColor(request.color() != null && !request.color().isBlank() ? request.color().trim() : EVENT_COLOR);
         event.setCreatedBy(ctx.membership().getUser());
@@ -200,7 +212,8 @@ public class CalendarService {
     @Transactional
     public CalendarEventResponse updateEvent(UUID eventId, UUID userId, UpdateCalendarEventRequest request) {
         CalendarEvent event = findEventOrThrow(eventId);
-        teamAccessGuard.requireProjectMembership(event.getProject().getId(), userId);
+        TeamAccessGuard.ProjectContext ctx = teamAccessGuard.requireProjectMembership(event.getProject().getId(), userId);
+        requireEventModifyPermission(event, ctx.membership().getRole(), userId);
 
         if (request.title() != null) {
             String trimmed = request.title().trim();
@@ -215,20 +228,29 @@ public class CalendarService {
             event.setTitle(trimmed);
         }
         if (request.type() != null) {
+            if (request.type() != CalendarEventType.CUSTOM
+                    && ctx.membership().getRole() == com.agileorganizer.team.TeamRole.DEV) {
+                throw new BusinessException(
+                        HttpStatus.FORBIDDEN,
+                        "FORBIDDEN_ROLE",
+                        "Un DEV no puede convertir un evento personalizado en una ceremonia de sprint.",
+                        "Usa el tipo Reunión personalizada."
+                );
+            }
             event.setType(request.type());
         }
         Instant newStart = request.startAt() != null ? request.startAt() : event.getStartAt();
         Instant newEnd = request.endAt() != null ? request.endAt() : event.getEndAt();
         validateTimeRange(newStart, newEnd);
+        RecurrenceRule nextRule = request.recurrenceRule() != null ? request.recurrenceRule() : event.getRecurrenceRule();
+        LocalDate nextUntil = nextRule == RecurrenceRule.NONE
+                ? null
+                : (request.recurrenceUntil() != null ? request.recurrenceUntil() : event.getRecurrenceUntil());
+        validateRecurrence(nextRule, newStart, nextUntil);
         event.setStartAt(newStart);
         event.setEndAt(newEnd);
-
-        if (request.recurrenceRule() != null) {
-            event.setRecurrenceRule(request.recurrenceRule());
-        }
-        if (request.recurrenceUntil() != null) {
-            event.setRecurrenceUntil(request.recurrenceUntil());
-        }
+        event.setRecurrenceRule(nextRule);
+        event.setRecurrenceUntil(nextUntil);
         if (request.color() != null && !request.color().isBlank()) {
             event.setColor(request.color().trim());
         }
@@ -239,8 +261,43 @@ public class CalendarService {
     @Transactional
     public void deleteEvent(UUID eventId, UUID userId) {
         CalendarEvent event = findEventOrThrow(eventId);
-        teamAccessGuard.requireProjectMembership(event.getProject().getId(), userId);
+        TeamAccessGuard.ProjectContext ctx = teamAccessGuard.requireProjectMembership(event.getProject().getId(), userId);
+        requireEventModifyPermission(event, ctx.membership().getRole(), userId);
         calendarEventRepository.delete(event);
+    }
+
+    private void requireEventModifyPermission(CalendarEvent event, com.agileorganizer.team.TeamRole role, UUID userId) {
+        if (role == com.agileorganizer.team.TeamRole.OWNER
+                || role == com.agileorganizer.team.TeamRole.PO
+                || role == com.agileorganizer.team.TeamRole.SM) {
+            return;
+        }
+        boolean isOwnCustomEvent = event.getSprint() == null
+                && event.getType() == CalendarEventType.CUSTOM
+                && event.getCreatedBy() != null
+                && userId.equals(event.getCreatedBy().getId());
+        if (!isOwnCustomEvent) {
+            throw new BusinessException(
+                    HttpStatus.FORBIDDEN,
+                    "FORBIDDEN_ROLE",
+                    "Solo OWNER, PO o SM pueden modificar o eliminar ceremonias o eventos de otros miembros.",
+                    "Puedes editar o eliminar únicamente tus propios eventos personalizados."
+            );
+        }
+    }
+
+    private void validateRecurrence(RecurrenceRule rule, Instant startAt, LocalDate recurrenceUntil) {
+        if (rule != null && rule != RecurrenceRule.NONE && recurrenceUntil != null && startAt != null) {
+            LocalDate startDate = startAt.atOffset(ZoneOffset.UTC).toLocalDate();
+            if (recurrenceUntil.isBefore(startDate)) {
+                throw new BusinessException(
+                        HttpStatus.BAD_REQUEST,
+                        "VALIDATION_ERROR",
+                        "La fecha límite de repetición no puede ser anterior a la fecha de inicio del evento.",
+                        "Elige una fecha igual o posterior al inicio del evento."
+                );
+            }
+        }
     }
 
     @Transactional
@@ -347,8 +404,8 @@ public class CalendarService {
             throw new BusinessException(
                     HttpStatus.BAD_REQUEST,
                     "VALIDATION_ERROR",
-                    "La fecha de fin (endAt) debe ser posterior a la fecha de inicio (startAt).",
-                    "Ajusta el horario del evento para que endAt sea posterior a startAt."
+                    "La fecha de fin debe ser posterior a la fecha de inicio.",
+                    "Ajusta el horario del evento para que la fecha de fin sea posterior a la de inicio."
             );
         }
     }

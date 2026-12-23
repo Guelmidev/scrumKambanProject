@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState, type FormEvent } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent } from 'react';
 import { Link } from 'react-router-dom';
 import {
   AlertCircle,
@@ -8,9 +8,11 @@ import {
   IterationCcw,
   Loader2,
   MessageCircle,
+  Pencil,
   Play,
   Plus,
   Square,
+  Trash2,
   X,
 } from 'lucide-react';
 import { ApiError } from '../api/client';
@@ -55,8 +57,9 @@ export function SprintsPage() {
   const [loading, setLoading] = useState(false);
   const [actionError, setActionError] = useState<{ message: string; actionHint?: string } | null>(null);
 
-  // Create sprint modal
+  // Create / edit sprint modal
   const [createOpen, setCreateOpen] = useState(false);
+  const [editingSprint, setEditingSprint] = useState<Sprint | null>(null);
   const [name, setName] = useState('');
   const [goal, setGoal] = useState('');
   const [startDate, setStartDate] = useState(() => toLocalDateInput(new Date()));
@@ -66,6 +69,7 @@ export function SprintsPage() {
     return toLocalDateInput(d);
   });
   const [creating, setCreating] = useState(false);
+  const [deletingId, setDeletingId] = useState<string | null>(null);
 
   // Starting sprint state
   const [startingId, setStartingId] = useState<string | null>(null);
@@ -92,10 +96,15 @@ export function SprintsPage() {
 
   const canManage = canManageSprints(selectedProject?.myRole);
 
+  const dataReqIdRef = useRef(0);
+  const retroReqIdRef = useRef(0);
+
   const loadData = useCallback(async () => {
+    const reqId = ++dataReqIdRef.current;
     if (!selectedProject?.id || selectedProject.methodology !== 'SCRUM') {
       setSprints([]);
       setItems([]);
+      setLoading(false);
       return;
     }
     setLoading(true);
@@ -104,6 +113,7 @@ export function SprintsPage() {
         sprintApi.listSprints(selectedProject.id),
         itemApi.listItems(selectedProject.id),
       ]);
+      if (reqId !== dataReqIdRef.current) return;
       setSprints(sprintsData);
       setItems(itemsData);
       setRetroSprintId((prev) => {
@@ -113,29 +123,39 @@ export function SprintsPage() {
         return active?.id ?? closed?.id ?? sprintsData[0]?.id ?? '';
       });
     } catch (err) {
+      if (reqId !== dataReqIdRef.current) return;
       showError(err, 'No se pudieron cargar los sprints.');
     } finally {
-      setLoading(false);
+      if (reqId === dataReqIdRef.current) {
+        setLoading(false);
+      }
     }
   }, [selectedProject?.id, selectedProject?.methodology, showError]);
 
   useEffect(() => {
+    setActionError(null);
     void loadData();
   }, [loadData]);
 
   const loadRetro = useCallback(async (sprintId: string) => {
+    const reqId = ++retroReqIdRef.current;
     if (!sprintId) {
       setRetroNotes([]);
+      setLoadingRetro(false);
       return;
     }
     setLoadingRetro(true);
     try {
       const notes = await sprintApi.listRetroNotes(sprintId);
+      if (reqId !== retroReqIdRef.current) return;
       setRetroNotes(notes);
     } catch (err) {
+      if (reqId !== retroReqIdRef.current) return;
       showError(err, 'No se pudo cargar la retrospectiva.');
     } finally {
-      setLoadingRetro(false);
+      if (reqId === retroReqIdRef.current) {
+        setLoadingRetro(false);
+      }
     }
   }, [showError]);
 
@@ -159,6 +179,13 @@ export function SprintsPage() {
     [sprints]
   );
 
+  useEffect(() => {
+    if (!closingSprint) return;
+    if (nextSprintId && !plannedSprints.some((s) => s.id === nextSprintId)) {
+      setNextSprintId(plannedSprints[0]?.id ?? '');
+    }
+  }, [closingSprint, plannedSprints, nextSprintId]);
+
   const orderedSprints = useMemo(() => {
     const rank: Record<SprintStatus, number> = { ACTIVE: 0, PLANNED: 1, CLOSED: 2 };
     return [...sprints].sort((a, b) => {
@@ -167,30 +194,86 @@ export function SprintsPage() {
     });
   }, [sprints]);
 
-  const handleCreateSprint = async (e: FormEvent) => {
+  const openCreateSprintModal = () => {
+    setEditingSprint(null);
+    setName('');
+    setGoal('');
+    const today = new Date();
+    setStartDate(toLocalDateInput(today));
+    const twoWeeks = new Date(today);
+    twoWeeks.setDate(twoWeeks.getDate() + 14);
+    setEndDate(toLocalDateInput(twoWeeks));
+    setCreateOpen(true);
+    setActionError(null);
+  };
+
+  const openEditSprintModal = (sprint: Sprint) => {
+    setEditingSprint(sprint);
+    setName(sprint.name);
+    setGoal(sprint.goal ?? '');
+    setStartDate(sprint.startDate);
+    setEndDate(sprint.endDate);
+    setCreateOpen(true);
+    setActionError(null);
+  };
+
+  const handleSaveSprint = async (e: FormEvent) => {
     e.preventDefault();
     if (!selectedProject || !name.trim()) return;
     setCreating(true);
     setActionError(null);
     try {
-      const created = await sprintApi.createSprint(selectedProject.id, {
-        name: name.trim(),
-        goal: goal.trim() || undefined,
-        startDate,
-        endDate,
-      });
-      setSprints((prev) => [...prev, created]);
-      setCreateOpen(false);
-      setName('');
-      setGoal('');
-      showSuccess(`Sprint «${created.name}» creado.`);
+      if (editingSprint) {
+        const updated = await sprintApi.updateSprint(editingSprint.id, {
+          name: name.trim(),
+          goal: goal.trim(),
+          startDate,
+          endDate,
+        });
+        setSprints((prev) => prev.map((s) => (s.id === updated.id ? updated : s)));
+        setCreateOpen(false);
+        setEditingSprint(null);
+        showSuccess(`Sprint «${updated.name}» actualizado.`);
+      } else {
+        const created = await sprintApi.createSprint(selectedProject.id, {
+          name: name.trim(),
+          goal: goal.trim() || undefined,
+          startDate,
+          endDate,
+        });
+        setSprints((prev) => [...prev, created]);
+        setCreateOpen(false);
+        setName('');
+        setGoal('');
+        showSuccess(`Sprint «${created.name}» creado.`);
+      }
     } catch (err) {
       if (err instanceof ApiError) {
         setActionError({ message: err.message, actionHint: err.actionHint });
       }
-      showError(err, 'No se pudo crear el sprint.');
+      showError(err, editingSprint ? 'No se pudo actualizar el sprint.' : 'No se pudo crear el sprint.');
     } finally {
       setCreating(false);
+    }
+  };
+
+  const handleDeleteSprint = async (sprint: Sprint) => {
+    if (!window.confirm(`¿Eliminar el sprint «${sprint.name}»? Sus tareas volverán al Backlog.`)) {
+      return;
+    }
+    setDeletingId(sprint.id);
+    setActionError(null);
+    try {
+      await sprintApi.deleteSprint(sprint.id);
+      showSuccess(`Sprint «${sprint.name}» eliminado.`);
+      await loadData();
+    } catch (err) {
+      if (err instanceof ApiError) {
+        setActionError({ message: err.message, actionHint: err.actionHint });
+      }
+      showError(err, 'No se pudo eliminar el sprint.');
+    } finally {
+      setDeletingId(null);
     }
   };
 
@@ -450,10 +533,7 @@ export function SprintsPage() {
         {canManage && (
           <button
             type="button"
-            onClick={() => {
-              setCreateOpen(true);
-              setActionError(null);
-            }}
+            onClick={openCreateSprintModal}
             className="inline-flex items-center gap-1.5 rounded-md bg-accent px-3.5 py-2 text-xs font-medium text-white transition-colors hover:bg-accent-hover cursor-pointer"
           >
             <Plus className="h-4 w-4" />
@@ -570,19 +650,44 @@ export function SprintsPage() {
                     </button>
 
                     {canManage && sprint.status === 'PLANNED' && (
-                      <button
-                        type="button"
-                        disabled={startingId === sprint.id}
-                        onClick={() => void handleStartSprint(sprint)}
-                        className="inline-flex items-center gap-1.5 rounded-md bg-accent px-3 py-1.5 text-xs font-medium text-white hover:bg-accent-hover disabled:opacity-60 cursor-pointer"
-                      >
-                        {startingId === sprint.id ? (
-                          <Loader2 className="h-3.5 w-3.5 animate-spin" />
-                        ) : (
-                          <Play className="h-3.5 w-3.5" />
-                        )}
-                        Iniciar sprint
-                      </button>
+                      <>
+                        <button
+                          type="button"
+                          onClick={() => openEditSprintModal(sprint)}
+                          title="Editar sprint"
+                          className="inline-flex items-center gap-1 rounded-md border border-border-subtle bg-app px-2.5 py-1.5 text-xs font-medium text-text-secondary hover:border-accent hover:text-accent cursor-pointer"
+                        >
+                          <Pencil className="h-3.5 w-3.5" />
+                          Editar
+                        </button>
+                        <button
+                          type="button"
+                          disabled={deletingId === sprint.id}
+                          onClick={() => void handleDeleteSprint(sprint)}
+                          title="Eliminar sprint"
+                          className="inline-flex items-center gap-1 rounded-md border border-border-subtle bg-app px-2.5 py-1.5 text-xs font-medium text-text-secondary hover:border-red-400 hover:text-red-600 disabled:opacity-50 cursor-pointer"
+                        >
+                          {deletingId === sprint.id ? (
+                            <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                          ) : (
+                            <Trash2 className="h-3.5 w-3.5" />
+                          )}
+                          Eliminar
+                        </button>
+                        <button
+                          type="button"
+                          disabled={startingId === sprint.id}
+                          onClick={() => void handleStartSprint(sprint)}
+                          className="inline-flex items-center gap-1.5 rounded-md bg-accent px-3 py-1.5 text-xs font-medium text-white hover:bg-accent-hover disabled:opacity-60 cursor-pointer"
+                        >
+                          {startingId === sprint.id ? (
+                            <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                          ) : (
+                            <Play className="h-3.5 w-3.5" />
+                          )}
+                          Iniciar sprint
+                        </button>
+                      </>
                     )}
 
                     {canManage && sprint.status === 'ACTIVE' && (
@@ -612,7 +717,7 @@ export function SprintsPage() {
                     {sprintItems.slice(0, 6).map((it) => (
                       <Link
                         key={it.id}
-                        to={`/board?item=${it.id}`}
+                        to={`/projects/${selectedProject.id}/board?item=${it.id}`}
                         className="flex items-center justify-between gap-2 rounded-md border border-border-subtle bg-app/50 px-2.5 py-1.5 text-xs hover:border-accent"
                       >
                         <span className="flex min-w-0 items-center gap-1.5">
@@ -636,7 +741,7 @@ export function SprintsPage() {
                     ))}
                     {sprintItems.length > 6 && (
                       <Link
-                        to="/board"
+                        to={`/projects/${selectedProject.id}/board`}
                         className="flex items-center justify-center rounded-md border border-dashed border-border-subtle px-2.5 py-1.5 text-xs text-text-secondary hover:border-accent hover:text-accent"
                       >
                         +{sprintItems.length - 6} tareas más en el tablero
@@ -716,7 +821,7 @@ export function SprintsPage() {
                               {category === 'ACTION_ITEM' &&
                                 (note.convertedItemId ? (
                                   <Link
-                                    to={`/board?item=${note.convertedItemId}`}
+                                    to={`/projects/${selectedProject.id}/board?item=${note.convertedItemId}`}
                                     className="ao-badge-success inline-flex items-center gap-1 rounded border px-1.5 py-0.5 text-[10px] font-medium"
                                   >
                                     Convertida: {note.convertedItemKey ?? 'Ver'}
@@ -742,29 +847,31 @@ export function SprintsPage() {
                       )}
                     </div>
 
-                    <form onSubmit={(e) => void handleAddRetro(e, category)} className="mt-3 flex gap-1.5">
-                      <input
-                        type="text"
-                        value={retroDrafts[category]}
-                        onChange={(e) =>
-                          setRetroDrafts((prev) => ({ ...prev, [category]: e.target.value }))
-                        }
-                        placeholder="Añadir nota…"
-                        className="min-w-0 flex-1 rounded-md border border-border-subtle bg-app px-2.5 py-1.5 text-xs text-text-primary outline-none focus:border-accent"
-                      />
-                      <button
-                        type="submit"
-                        disabled={addingRetro === category || !retroDrafts[category].trim()}
-                        aria-label={`Añadir nota a ${RETRO_CATEGORY_LABELS[category]}`}
-                        className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-md bg-accent text-white hover:bg-accent-hover disabled:opacity-50 cursor-pointer"
-                      >
-                        {addingRetro === category ? (
-                          <Loader2 className="h-3.5 w-3.5 animate-spin" />
-                        ) : (
-                          <Plus className="h-3.5 w-3.5" />
-                        )}
-                      </button>
-                    </form>
+                    {orderedSprints.find((s) => s.id === retroSprintId)?.status !== 'CLOSED' && (
+                      <form onSubmit={(e) => void handleAddRetro(e, category)} className="mt-3 flex gap-1.5">
+                        <input
+                          type="text"
+                          value={retroDrafts[category]}
+                          onChange={(e) =>
+                            setRetroDrafts((prev) => ({ ...prev, [category]: e.target.value }))
+                          }
+                          placeholder="Añadir nota…"
+                          className="min-w-0 flex-1 rounded-md border border-border-subtle bg-app px-2.5 py-1.5 text-xs text-text-primary outline-none focus:border-accent"
+                        />
+                        <button
+                          type="submit"
+                          disabled={addingRetro === category || !retroDrafts[category].trim()}
+                          aria-label={`Añadir nota a ${RETRO_CATEGORY_LABELS[category]}`}
+                          className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-md bg-accent text-white hover:bg-accent-hover disabled:opacity-50 cursor-pointer"
+                        >
+                          {addingRetro === category ? (
+                            <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                          ) : (
+                            <Plus className="h-3.5 w-3.5" />
+                          )}
+                        </button>
+                      </form>
+                    )}
                   </div>
                 );
               })}
@@ -773,24 +880,32 @@ export function SprintsPage() {
         </section>
       )}
 
-      {/* Modal Crear Sprint */}
+      {/* Modal Crear / Editar Sprint */}
       {createOpen && (
         <div
           role="dialog"
           aria-modal="true"
-          aria-label="Crear sprint"
+          aria-label={editingSprint ? 'Editar sprint' : 'Crear sprint'}
           className="fixed inset-0 z-40 flex items-center justify-center bg-black/40 p-4"
-          onClick={() => setCreateOpen(false)}
+          onClick={() => {
+            setCreateOpen(false);
+            setEditingSprint(null);
+          }}
         >
           <div
             className="w-full max-w-md rounded-lg border border-border-subtle bg-surface p-5"
             onClick={(e) => e.stopPropagation()}
           >
             <div className="flex items-center justify-between border-b border-border-subtle pb-3">
-              <h2 className="text-base font-semibold">Nuevo sprint</h2>
+              <h2 className="text-base font-semibold">
+                {editingSprint ? `Editar ${editingSprint.name}` : 'Nuevo sprint'}
+              </h2>
               <button
                 type="button"
-                onClick={() => setCreateOpen(false)}
+                onClick={() => {
+                  setCreateOpen(false);
+                  setEditingSprint(null);
+                }}
                 aria-label="Cerrar modal"
                 className="text-text-secondary hover:text-text-primary cursor-pointer"
               >
@@ -798,7 +913,7 @@ export function SprintsPage() {
               </button>
             </div>
 
-            <form onSubmit={handleCreateSprint} className="mt-4 space-y-3.5">
+            <form onSubmit={handleSaveSprint} className="mt-4 space-y-3.5">
               <div>
                 <label htmlFor="sprint-name" className="block text-xs font-medium text-text-secondary">
                   Nombre
@@ -860,7 +975,10 @@ export function SprintsPage() {
               <div className="flex justify-end gap-2 pt-2">
                 <button
                   type="button"
-                  onClick={() => setCreateOpen(false)}
+                  onClick={() => {
+                    setCreateOpen(false);
+                    setEditingSprint(null);
+                  }}
                   className="rounded-md border border-border-subtle bg-surface px-3.5 py-2 text-xs font-medium text-text-secondary hover:text-text-primary cursor-pointer"
                 >
                   Cancelar
@@ -871,7 +989,7 @@ export function SprintsPage() {
                   className="inline-flex items-center gap-1.5 rounded-md bg-accent px-4 py-2 text-xs font-medium text-white hover:bg-accent-hover disabled:opacity-60 cursor-pointer"
                 >
                   {creating && <Loader2 className="h-3.5 w-3.5 animate-spin" />}
-                  Crear sprint
+                  {editingSprint ? 'Guardar cambios' : 'Crear sprint'}
                 </button>
               </div>
             </form>

@@ -37,6 +37,7 @@ export function BoardPage() {
   const [compactCards, setCompactCards] = useState(true);
   const [filtersOpen, setFiltersOpen] = useState(false);
   const [items, setItems] = useState<BacklogItem[]>([]);
+  const [sprints, setSprints] = useState<Sprint[]>([]);
   const [activeSprint, setActiveSprint] = useState<Sprint | null>(null);
   const [loading, setLoading] = useState(false);
   const [onlyMine, setOnlyMine] = useState(false);
@@ -50,6 +51,7 @@ export function BoardPage() {
   );
   const [statusFilter, setStatusFilter] = useState<ItemStatus | 'ALL'>('ALL');
   const [activeItemId, setActiveItemId] = useState<string | null>(() => searchParams.get('item'));
+  const [loadedProjectId, setLoadedProjectId] = useState<string | null>(null);
   const filtersRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
@@ -68,28 +70,73 @@ export function BoardPage() {
     setOnlySuggestedCommits(searchParams.get('filter') === 'commits');
   }, [searchParams]);
 
+  const loadReqIdRef = useRef(0);
+  const itemsRef = useRef<BacklogItem[]>(items);
+  itemsRef.current = items;
+  const transitionQueuesRef = useRef<Map<string, Promise<BacklogItem | null>>>(new Map());
+  const inFlightCountRef = useRef(0);
+  const pendingRefreshRef = useRef(false);
+
   const loadItems = useCallback(async (silent = false) => {
+    const reqId = ++loadReqIdRef.current;
     if (!selectedProject?.id) {
       setItems([]);
+      setSprints([]);
       setActiveSprint(null);
+      setLoadedProjectId(null);
+      if (!silent) setLoading(false);
       return;
     }
     if (!silent) setLoading(true);
     try {
-      const [data, sprints] = await Promise.all([
+      const [data, sprintsData] = await Promise.all([
         itemApi.listItems(selectedProject.id),
         selectedProject.methodology === 'SCRUM'
           ? sprintApi.listSprints(selectedProject.id).catch(() => [] as Sprint[])
           : Promise.resolve([] as Sprint[]),
       ]);
+      if (reqId !== loadReqIdRef.current) return;
       setItems(data);
-      setActiveSprint(sprints.find((s) => s.status === 'ACTIVE') ?? null);
+      setSprints(sprintsData);
+      setActiveSprint(sprintsData.find((s) => s.status === 'ACTIVE') ?? null);
+      setLoadedProjectId(selectedProject.id);
     } catch (err) {
+      if (reqId !== loadReqIdRef.current) return;
       if (!silent) showError(err, 'No se pudieron cargar las tareas del proyecto.');
     } finally {
-      if (!silent) setLoading(false);
+      if (!silent && reqId === loadReqIdRef.current) setLoading(false);
     }
   }, [selectedProject?.id, selectedProject?.methodology, showError]);
+
+  useEffect(() => {
+    setOnlyUnestimated(false);
+    setOnlyBlocked(false);
+    setStatusFilter('ALL');
+  }, [selectedProject?.id]);
+
+  useEffect(() => {
+    if (
+      activeItemId &&
+      selectedProject?.id &&
+      loadedProjectId === selectedProject.id &&
+      !items.some((it) => it.id === activeItemId)
+    ) {
+      setActiveItemId(null);
+      if (searchParams.has('item')) {
+        const next = new URLSearchParams(searchParams);
+        next.delete('item');
+        setSearchParams(next, { replace: true });
+      }
+    }
+  }, [activeItemId, selectedProject?.id, loadedProjectId, items, searchParams, setSearchParams]);
+
+  const validActiveItemId =
+    activeItemId &&
+    selectedProject?.id &&
+    loadedProjectId === selectedProject.id &&
+    items.some((it) => it.id === activeItemId)
+      ? activeItemId
+      : null;
 
   useEffect(() => {
     void loadItems(false);
@@ -101,6 +148,10 @@ export function BoardPage() {
     projectId: selectedProject?.id ?? null,
     handlers: {
       onBoardChanged: () => {
+        if (inFlightCountRef.current > 0) {
+          pendingRefreshRef.current = true;
+          return;
+        }
         void loadItems(true);
       },
     },
@@ -142,46 +193,88 @@ export function BoardPage() {
   const handleTransition = useCallback(
     async (item: BacklogItem, targetStatus: ItemStatus): Promise<BacklogItem | null> => {
       if (item.status === targetStatus) return item;
-      const previousStatus = item.status;
-      const previousVersion = item.version;
 
+      // Cancel any in-flight board reload so stale SSE data cannot snap the card back
+      loadReqIdRef.current++;
+
+      // Immediate optimistic move
       setItems((prev) =>
         prev.map((it) => (it.id === item.id ? { ...it, status: targetStatus } : it))
       );
 
-      try {
-        const updated = await itemApi.transitionItem(item.id, {
-          targetStatus,
-          version: previousVersion,
-        });
-        setItems((prev) => prev.map((it) => (it.id === updated.id ? updated : it)));
+      const previousTask = transitionQueuesRef.current.get(item.id);
+      const run = async (): Promise<BacklogItem | null> => {
+        let prevResult: BacklogItem | null = null;
+        if (previousTask) {
+          prevResult = await previousTask.catch(() => null);
+        }
 
-        showUndo(
-          `${updated.itemKey} movida a ${STATUS_LABELS[targetStatus]}`,
-          async () => {
-            try {
-              const reverted = await itemApi.transitionItem(updated.id, {
-                targetStatus: previousStatus,
-                version: updated.version,
-              });
-              setItems((prev) => prev.map((it) => (it.id === reverted.id ? reverted : it)));
-            } catch (revertErr) {
-              showError(revertErr, 'No se pudo deshacer el movimiento.');
-              void loadItems(true);
-            }
-          },
-          5000
-        );
-        return updated;
-      } catch (err) {
-        setItems((prev) =>
-          prev.map((it) =>
-            it.id === item.id ? { ...it, status: previousStatus, version: previousVersion } : it
-          )
-        );
-        showError(err, 'No se pudo mover la tarea.');
-        return null;
-      }
+        const latest =
+          prevResult ??
+          itemsRef.current.find((it) => it.id === item.id) ??
+          item;
+
+        const baseStatus = prevResult ? prevResult.status : item.status;
+        const baseVersion = latest.version;
+
+        if (baseStatus === targetStatus) {
+          return latest;
+        }
+
+        inFlightCountRef.current++;
+        try {
+          const updated = await itemApi.transitionItem(item.id, {
+            targetStatus,
+            version: baseVersion,
+          });
+          loadReqIdRef.current++;
+          setItems((prev) => prev.map((it) => (it.id === updated.id ? updated : it)));
+
+          showUndo(
+            `${updated.itemKey} movida a ${STATUS_LABELS[targetStatus]}`,
+            async () => {
+              const undoLatest =
+                itemsRef.current.find((it) => it.id === updated.id) ?? updated;
+              try {
+                const reverted = await itemApi.transitionItem(updated.id, {
+                  targetStatus: baseStatus,
+                  version: undoLatest.version,
+                });
+                loadReqIdRef.current++;
+                setItems((prev) => prev.map((it) => (it.id === reverted.id ? reverted : it)));
+              } catch (revertErr) {
+                showError(revertErr, 'No se pudo deshacer el movimiento.');
+                void loadItems(true);
+              }
+            },
+            5000
+          );
+          return updated;
+        } catch (err) {
+          setItems((prev) =>
+            prev.map((it) =>
+              it.id === item.id ? { ...it, status: baseStatus, version: baseVersion } : it
+            )
+          );
+          showError(err, 'No se pudo mover la tarea.');
+          return null;
+        } finally {
+          inFlightCountRef.current = Math.max(0, inFlightCountRef.current - 1);
+          if (inFlightCountRef.current === 0 && pendingRefreshRef.current) {
+            pendingRefreshRef.current = false;
+            void loadItems(true);
+          }
+        }
+      };
+
+      const promise = run();
+      transitionQueuesRef.current.set(item.id, promise);
+      promise.finally(() => {
+        if (transitionQueuesRef.current.get(item.id) === promise) {
+          transitionQueuesRef.current.delete(item.id);
+        }
+      });
+      return promise;
     },
     [loadItems, showError, showUndo]
   );
@@ -193,6 +286,7 @@ export function BoardPage() {
         setItems((prev) => prev.map((it) => (it.id === updated.id ? updated : it)));
       } catch (err) {
         showError(err, 'No se pudo actualizar la tarea.');
+        void loadItems(true);
       }
     },
     [showError]
@@ -562,6 +656,8 @@ export function BoardPage() {
           project={selectedProject}
           items={filteredItems}
           members={members}
+          closedSprintIds={new Set(sprints.filter((s) => s.status === 'CLOSED').map((s) => s.id))}
+          activeSprintIds={new Set(sprints.filter((s) => s.status === 'ACTIVE').map((s) => s.id))}
           onInlineUpdate={handleInlineUpdate}
           onTransition={async (item, target) => {
             await handleTransition(item, target);
@@ -571,7 +667,7 @@ export function BoardPage() {
       )}
 
       <TaskDetailDrawer
-        itemId={activeItemId}
+        itemId={validActiveItemId}
         project={selectedProject}
         members={members}
         onClose={handleCloseDrawer}

@@ -122,7 +122,15 @@ public class ChatService {
         channel = chatChannelRepository.saveAndFlush(channel);
 
         ChatChannelResponse dto = ChatChannelResponse.from(channel);
-        realtimeHub.publishToTeam(teamId, "chat:channels_changed", Map.of("channelId", channel.getId().toString()));
+        if (Boolean.TRUE.equals(channel.getIsPrivate())) {
+            realtimeHub.publishToUsers(
+                    resolvePrivateChannelRecipients(teamId, channel),
+                    "chat:channels_changed",
+                    Map.of("channelId", channel.getId().toString())
+            );
+        } else {
+            realtimeHub.publishToTeam(teamId, "chat:channels_changed", Map.of("channelId", channel.getId().toString()));
+        }
         return dto;
     }
 
@@ -137,8 +145,14 @@ public class ChatService {
                 ));
         UUID teamId = channel.getTeam().getId();
         teamAccessGuard.requireRole(teamId, userId, TeamRole.OWNER, TeamRole.PO, TeamRole.SM);
+        boolean wasPrivate = Boolean.TRUE.equals(channel.getIsPrivate());
+        Set<UUID> recipients = wasPrivate ? resolvePrivateChannelRecipients(teamId, channel) : Set.of();
         chatChannelRepository.delete(channel);
-        realtimeHub.publishToTeam(teamId, "chat:channels_changed", Map.of("channelId", channelId.toString(), "deleted", true));
+        if (wasPrivate) {
+            realtimeHub.publishToUsers(recipients, "chat:channels_changed", Map.of("channelId", channelId.toString(), "deleted", true));
+        } else {
+            realtimeHub.publishToTeam(teamId, "chat:channels_changed", Map.of("channelId", channelId.toString(), "deleted", true));
+        }
     }
 
     @Transactional(readOnly = true)
@@ -265,12 +279,19 @@ public class ChatService {
         }
 
         message = chatMessageRepository.saveAndFlush(message);
-        upsertReadState(membership, resolveScopeKey(
+        String sentScopeKey = resolveScopeKey(
                 message.getChannelType(),
                 message.getRecipient() != null ? message.getRecipient().getId() : null,
                 message.getProjectId(),
                 message.getChannelId()
-        ), message.getCreatedAt());
+        );
+        upsertReadState(membership, sentScopeKey, message.getCreatedAt());
+        if (sentScopeKey != null) {
+            realtimeHub.publishToUser(userId, "chat:read", Map.of(
+                    "teamId", teamId.toString(),
+                    "scopeKey", sentScopeKey
+            ));
+        }
         ChatMessageResponse dto = ChatMessageResponse.from(message);
 
         if (message.getChannelType() == ChatChannelType.DM && message.getRecipient() != null) {
@@ -289,12 +310,12 @@ public class ChatService {
                 );
             }
         } else if (message.getChannelType() == ChatChannelType.CHANNEL && customChannel != null && Boolean.TRUE.equals(customChannel.getIsPrivate())) {
-            final ChatChannel privCh = customChannel;
-            realtimeHub.publishToUsers(privCh.getMemberIds(), "chat:message", dto);
+            Set<UUID> recipients = resolvePrivateChannelRecipients(teamId, customChannel);
+            realtimeHub.publishToUsers(recipients, "chat:message", dto);
             List<TeamMember> channelMembers = teamMembers.stream()
-                    .filter(tm -> privCh.getMemberIds().contains(tm.getUser().getId()))
+                    .filter(tm -> recipients.contains(tm.getUser().getId()))
                     .toList();
-            notifyMentions(sender, message.getContent(), channelMembers, null, "/chat?channelId=" + privCh.getId(), "#" + privCh.getName());
+            notifyMentions(sender, message.getContent(), channelMembers, null, "/chat?channelId=" + customChannel.getId(), "#" + customChannel.getName());
         } else {
             realtimeHub.publishToTeam(teamId, "chat:message", dto);
             String targetUrl = switch (message.getChannelType()) {
@@ -379,6 +400,15 @@ public class ChatService {
             requireProjectInTeam(teamId, request.projectId());
         } else if (request.channelType() == ChatChannelType.CHANNEL && request.channelId() != null) {
             requireChannelAccess(teamId, request.channelId(), membership);
+        } else if (request.channelType() == ChatChannelType.DM && request.peerId() != null) {
+            if (teamMemberRepository.findByTeamIdAndUserId(teamId, request.peerId()).isEmpty()) {
+                throw new BusinessException(
+                        HttpStatus.NOT_FOUND,
+                        "RESOURCE_NOT_FOUND",
+                        "El miembro indicado no pertenece a este equipo.",
+                        "Recarga la lista de miembros del equipo."
+                );
+            }
         }
         String scopeKey = resolveScopeKey(request.channelType(), request.peerId(), request.projectId(), request.channelId());
         if (scopeKey == null) {
@@ -390,6 +420,10 @@ public class ChatService {
             );
         }
         upsertReadState(membership, scopeKey, Instant.now());
+        realtimeHub.publishToUser(userId, "chat:read", Map.of(
+                "teamId", teamId.toString(),
+                "scopeKey", scopeKey
+        ));
     }
 
     @Transactional(readOnly = true)
@@ -407,6 +441,9 @@ public class ChatService {
         switch (request.channelType()) {
             case DM -> {
                 if (request.recipientId() == null) return;
+                if (teamMemberRepository.findByTeamIdAndUserId(teamId, request.recipientId()).isEmpty()) {
+                    return;
+                }
                 realtimeHub.publishToUsers(List.of(request.recipientId()), "chat:typing", payload);
             }
             case PROJECT -> {
@@ -418,7 +455,7 @@ public class ChatService {
                 if (request.channelId() == null) return;
                 ChatChannel ch = requireChannelAccess(teamId, request.channelId(), membership);
                 if (Boolean.TRUE.equals(ch.getIsPrivate())) {
-                    realtimeHub.publishToUsers(ch.getMemberIds(), "chat:typing", payload);
+                    realtimeHub.publishToUsers(resolvePrivateChannelRecipients(teamId, ch), "chat:typing", payload);
                 } else {
                     realtimeHub.publishToTeam(teamId, "chat:typing", payload);
                 }
@@ -448,8 +485,10 @@ public class ChatService {
                     fresh.setScopeKey(scopeKey);
                     return fresh;
                 });
-        state.setLastReadAt(timestamp);
-        chatReadStateRepository.save(state);
+        if (state.getLastReadAt() == null || timestamp.isAfter(state.getLastReadAt())) {
+            state.setLastReadAt(timestamp);
+            chatReadStateRepository.save(state);
+        }
     }
 
     @Transactional
@@ -464,7 +503,8 @@ public class ChatService {
 
         TeamMember membership = teamAccessGuard.requireMembership(message.getTeam().getId(), userId);
         boolean isAuthor = message.getSender().getId().equals(userId);
-        boolean isMod = membership.getRole() == TeamRole.OWNER || membership.getRole() == TeamRole.SM;
+        boolean isDm = message.getChannelType() == ChatChannelType.DM;
+        boolean isMod = !isDm && (membership.getRole() == TeamRole.OWNER || membership.getRole() == TeamRole.SM);
         if (!isAuthor && !isMod) {
             throw new BusinessException(
                     HttpStatus.FORBIDDEN,
@@ -488,7 +528,7 @@ public class ChatService {
         } else if (channel == ChatChannelType.CHANNEL && channelId != null) {
             chatChannelRepository.findById(channelId).ifPresentOrElse(ch -> {
                 if (Boolean.TRUE.equals(ch.getIsPrivate())) {
-                    realtimeHub.publishToUsers(ch.getMemberIds(), "chat:deleted", evt);
+                    realtimeHub.publishToUsers(resolvePrivateChannelRecipients(teamId, ch), "chat:deleted", evt);
                 } else {
                     realtimeHub.publishToTeam(teamId, "chat:deleted", evt);
                 }
@@ -496,6 +536,19 @@ public class ChatService {
         } else {
             realtimeHub.publishToTeam(teamId, "chat:deleted", evt);
         }
+    }
+
+    private Set<UUID> resolvePrivateChannelRecipients(UUID teamId, ChatChannel channel) {
+        Set<UUID> recipients = new HashSet<>();
+        if (channel.getMemberIds() != null) {
+            recipients.addAll(channel.getMemberIds());
+        }
+        for (TeamMember tm : teamMemberRepository.findByTeamIdWithUser(teamId)) {
+            if (tm.getRole() == TeamRole.OWNER || tm.getRole() == TeamRole.SM) {
+                recipients.add(tm.getUser().getId());
+            }
+        }
+        return recipients;
     }
 
     private Project requireProjectInTeam(UUID teamId, UUID projectId) {

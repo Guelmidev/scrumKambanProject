@@ -24,6 +24,7 @@ app:
   frontend-url: http://localhost:5173
   cors:
     allowed-origin: http://localhost:5173
+    allow-local-network: true
   cookie:
     name: ao_session
     secure: false

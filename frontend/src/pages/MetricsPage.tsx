@@ -55,12 +55,28 @@ export function MetricsPage() {
   const [flowMetrics, setFlowMetrics] = useState<FlowMetrics | null>(null);
   const [simpleItems, setSimpleItems] = useState<BacklogItem[]>([]);
 
+  const loadReqIdRef = useRef(0);
+
+  useEffect(() => {
+    setSprints([]);
+    setSelectedSprintId('');
+    setSprintMetrics(null);
+    setVelocityHistory([]);
+    setFlowMetrics(null);
+    setSimpleItems([]);
+  }, [selectedProject?.id, selectedProject?.methodology]);
+
   const loadMetrics = useCallback(async () => {
-    if (!selectedProject?.id) return;
+    const reqId = ++loadReqIdRef.current;
+    if (!selectedProject?.id) {
+      setLoading(false);
+      return;
+    }
     setLoading(true);
     try {
       if (selectedProject.methodology === 'SCRUM') {
         const sprintList = await sprintApi.listSprints(selectedProject.id);
+        if (reqId !== loadReqIdRef.current) return;
         setSprints(sprintList);
 
         const defaultSprint =
@@ -91,6 +107,7 @@ export function MetricsPage() {
             };
           })
         );
+        if (reqId !== loadReqIdRef.current) return;
         setVelocityHistory(
           histResults
             .filter((r): r is PromiseFulfilledResult<{ name: string; velocity: number; committed: number }> => r.status === 'fulfilled')
@@ -98,19 +115,24 @@ export function MetricsPage() {
         );
       } else if (selectedProject.methodology === 'KANBAN') {
         const fm = await metricsApi.getFlowMetrics(selectedProject.id);
+        if (reqId !== loadReqIdRef.current) return;
         setFlowMetrics(fm);
       } else {
         const [fm, items] = await Promise.all([
           metricsApi.getFlowMetrics(selectedProject.id),
           itemApi.listItems(selectedProject.id),
         ]);
+        if (reqId !== loadReqIdRef.current) return;
         setFlowMetrics(fm);
         setSimpleItems(items);
       }
     } catch (err) {
+      if (reqId !== loadReqIdRef.current) return;
       showError(err, 'No se pudieron cargar las métricas.');
     } finally {
-      setLoading(false);
+      if (reqId === loadReqIdRef.current) {
+        setLoading(false);
+      }
     }
   }, [selectedProject?.id, selectedProject?.methodology, showError]);
 
@@ -345,7 +367,7 @@ export function MetricsPage() {
               Crea e inicia un sprint para visualizar el Burndown y la velocidad.
             </p>
             <Link
-              to="/sprints"
+              to={`/projects/${selectedProject.id}/sprints`}
               className="mt-4 inline-block rounded-md bg-accent px-3.5 py-2 text-xs font-medium text-white hover:bg-accent-hover"
             >
               Ir a Sprints
