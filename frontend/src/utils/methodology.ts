@@ -186,6 +186,9 @@ const ALL_MODULES: AppModuleDef[] = [
 
 export function getVisibleModules(methodology: Methodology): AppModuleDef[] {
   return ALL_MODULES.filter((mod) => {
+    if (mod.key === 'team') {
+      return false; // Team lives at Team-level header navigation
+    }
     if (mod.key === 'sprints' && methodology !== 'SCRUM') {
       return false;
     }

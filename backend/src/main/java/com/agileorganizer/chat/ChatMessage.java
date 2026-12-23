@@ -37,6 +37,12 @@ public class ChatMessage {
     @JoinColumn(name = "recipient_id")
     private User recipient;
 
+    @Column(name = "project_id")
+    private UUID projectId;
+
+    @Column(name = "channel_id")
+    private UUID channelId;
+
     @Column(nullable = false, columnDefinition = "TEXT")
     private String content;
 
@@ -94,6 +100,22 @@ public class ChatMessage {
 
     public void setRecipient(User recipient) {
         this.recipient = recipient;
+    }
+
+    public UUID getProjectId() {
+        return projectId;
+    }
+
+    public void setProjectId(UUID projectId) {
+        this.projectId = projectId;
+    }
+
+    public UUID getChannelId() {
+        return channelId;
+    }
+
+    public void setChannelId(UUID channelId) {
+        this.channelId = channelId;
     }
 
     public String getContent() {

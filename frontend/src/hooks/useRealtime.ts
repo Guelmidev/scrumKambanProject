@@ -4,6 +4,7 @@ export interface RealtimeHandlers {
   onBoardChanged?: (payload: { itemId?: string; action?: string; status?: string }) => void;
   onChatMessage?: (payload: unknown) => void;
   onChatDeleted?: (payload: { messageId?: string }) => void;
+  onChatChannelsChanged?: (payload: { channelId?: string; deleted?: boolean }) => void;
   onNotification?: (payload: unknown) => void;
 }
 
@@ -56,6 +57,10 @@ export function useRealtime({ enabled, teamId, projectId, handlers }: UseRealtim
     es.addEventListener('chat:deleted', (ev) => {
       const data = safeParse((ev as MessageEvent).data);
       if (data) handlersRef.current.onChatDeleted?.(data);
+    });
+    es.addEventListener('chat:channels_changed', (ev) => {
+      const data = safeParse((ev as MessageEvent).data);
+      if (data) handlersRef.current.onChatChannelsChanged?.(data);
     });
     es.addEventListener('notification:new', (ev) => {
       const data = safeParse((ev as MessageEvent).data);

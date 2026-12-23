@@ -15,6 +15,7 @@ import { SprintsPage } from './pages/SprintsPage';
 import { CalendarPage } from './pages/CalendarPage';
 import { MetricsPage } from './pages/MetricsPage';
 import { ChatPage } from './pages/ChatPage';
+import { ProjectsPage } from './pages/ProjectsPage';
 import { TeamPage } from './pages/TeamPage';
 import { SettingsPage } from './pages/SettingsPage';
 
@@ -39,6 +40,7 @@ export function App() {
                     <Route path="/sprints" element={<SprintsPage />} />
                     <Route path="/metrics" element={<MetricsPage />} />
                     <Route path="/chat" element={<ChatPage />} />
+                    <Route path="/projects" element={<ProjectsPage />} />
                     <Route path="/team" element={<TeamPage />} />
                     <Route path="/teams" element={<Navigate to="/team" replace />} />
                     <Route path="/settings" element={<SettingsPage />} />

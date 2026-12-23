@@ -119,6 +119,13 @@ public class ProjectService {
         return ProjectResponse.from(projectRepository.save(project), ctx.membership().getRole(), null);
     }
 
+    @Transactional
+    public void deleteProject(UUID projectId, UUID userId) {
+        TeamAccessGuard.ProjectContext ctx = teamAccessGuard.requireProjectRole(
+                projectId, userId, TeamRole.OWNER);
+        projectRepository.delete(ctx.project());
+    }
+
     private String resolveProjectKey(String requestedKey, String name) {
         if (requestedKey != null && !requestedKey.isBlank()) {
             String cleaned = Normalizer.normalize(requestedKey, Normalizer.Form.NFD)

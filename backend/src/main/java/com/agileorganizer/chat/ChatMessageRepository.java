@@ -21,6 +21,30 @@ public interface ChatMessageRepository extends JpaRepository<ChatMessage, UUID> 
     @Query("""
             SELECT m FROM ChatMessage m
             JOIN FETCH m.sender
+            WHERE m.team.id = :teamId
+              AND m.channelType = com.agileorganizer.chat.ChatChannelType.PROJECT
+              AND m.projectId = :projectId
+            ORDER BY m.createdAt DESC
+            """)
+    List<ChatMessage> findProjectMessages(@Param("teamId") UUID teamId,
+                                          @Param("projectId") UUID projectId,
+                                          Pageable pageable);
+
+    @Query("""
+            SELECT m FROM ChatMessage m
+            JOIN FETCH m.sender
+            WHERE m.team.id = :teamId
+              AND m.channelType = com.agileorganizer.chat.ChatChannelType.CHANNEL
+              AND m.channelId = :channelId
+            ORDER BY m.createdAt DESC
+            """)
+    List<ChatMessage> findCustomChannelMessages(@Param("teamId") UUID teamId,
+                                                @Param("channelId") UUID channelId,
+                                                Pageable pageable);
+
+    @Query("""
+            SELECT m FROM ChatMessage m
+            JOIN FETCH m.sender
             LEFT JOIN FETCH m.recipient
             WHERE m.team.id = :teamId
               AND m.channelType = com.agileorganizer.chat.ChatChannelType.DM

@@ -5,11 +5,13 @@ import type {
   BacklogItem,
   CalendarEvent,
   CalendarResponse,
+  ChatChannel,
   ChatChannelType,
   ChatMessage,
   ChecklistItem,
   CloseSprintRequest,
   CreateCalendarEventRequest,
+  CreateChatChannelRequest,
   CreateChecklistItemRequest,
   CreateCommentRequest,
   CreateInvitationRequest,
@@ -233,6 +235,11 @@ export const projectApi = {
       { method: 'POST' }
     );
   },
+  deleteProject(projectId: string) {
+    return apiRequest<void>(`/api/projects/${projectId}`, {
+      method: 'DELETE',
+    });
+  },
 };
 
 export const itemApi = {
@@ -420,9 +427,31 @@ export const notificationApi = {
 };
 
 export const chatApi = {
-  listMessages(teamId: string, channel: ChatChannelType, peerId?: string, limit = 60) {
-    const params = new URLSearchParams({ channel, limit: String(limit) });
-    if (peerId) params.set('peerId', peerId);
+  listChannels(teamId: string) {
+    return apiRequest<ChatChannel[]>(`/api/teams/${teamId}/chat/channels`, {
+      method: 'GET',
+    });
+  },
+  createChannel(teamId: string, data: CreateChatChannelRequest) {
+    return apiRequest<ChatChannel>(`/api/teams/${teamId}/chat/channels`, {
+      method: 'POST',
+      body: JSON.stringify(data),
+    });
+  },
+  deleteChannel(channelId: string) {
+    return apiRequest<void>(`/api/chat/channels/${channelId}`, {
+      method: 'DELETE',
+    });
+  },
+  listMessages(
+    teamId: string,
+    channel: ChatChannelType,
+    opts?: { peerId?: string; projectId?: string; channelId?: string; limit?: number }
+  ) {
+    const params = new URLSearchParams({ channel, limit: String(opts?.limit ?? 60) });
+    if (opts?.peerId) params.set('peerId', opts.peerId);
+    if (opts?.projectId) params.set('projectId', opts.projectId);
+    if (opts?.channelId) params.set('channelId', opts.channelId);
     return apiRequest<ChatMessage[]>(`/api/teams/${teamId}/chat/messages?${params.toString()}`, {
       method: 'GET',
     });

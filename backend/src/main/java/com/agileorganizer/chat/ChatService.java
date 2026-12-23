@@ -1,10 +1,14 @@
 package com.agileorganizer.chat;
 
+import com.agileorganizer.chat.dto.ChatChannelResponse;
 import com.agileorganizer.chat.dto.ChatMessageResponse;
+import com.agileorganizer.chat.dto.CreateChatChannelRequest;
 import com.agileorganizer.chat.dto.SendChatMessageRequest;
 import com.agileorganizer.exception.BusinessException;
 import com.agileorganizer.notification.NotificationService;
 import com.agileorganizer.notification.NotificationType;
+import com.agileorganizer.project.Project;
+import com.agileorganizer.project.ProjectRepository;
 import com.agileorganizer.realtime.RealtimeHub;
 import com.agileorganizer.security.TeamAccessGuard;
 import com.agileorganizer.team.TeamMember;
@@ -16,6 +20,7 @@ import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
+import java.text.Normalizer;
 import java.time.Instant;
 import java.util.*;
 
@@ -23,17 +28,23 @@ import java.util.*;
 public class ChatService {
 
     private final ChatMessageRepository chatMessageRepository;
+    private final ChatChannelRepository chatChannelRepository;
+    private final ProjectRepository projectRepository;
     private final TeamMemberRepository teamMemberRepository;
     private final TeamAccessGuard teamAccessGuard;
     private final NotificationService notificationService;
     private final RealtimeHub realtimeHub;
 
     public ChatService(ChatMessageRepository chatMessageRepository,
+                       ChatChannelRepository chatChannelRepository,
+                       ProjectRepository projectRepository,
                        TeamMemberRepository teamMemberRepository,
                        TeamAccessGuard teamAccessGuard,
                        NotificationService notificationService,
                        RealtimeHub realtimeHub) {
         this.chatMessageRepository = chatMessageRepository;
+        this.chatChannelRepository = chatChannelRepository;
+        this.projectRepository = projectRepository;
         this.teamMemberRepository = teamMemberRepository;
         this.teamAccessGuard = teamAccessGuard;
         this.notificationService = notificationService;
@@ -41,29 +52,139 @@ public class ChatService {
     }
 
     @Transactional(readOnly = true)
+    public List<ChatChannelResponse> listChannels(UUID teamId, UUID userId) {
+        TeamMember membership = teamAccessGuard.requireMembership(teamId, userId);
+        boolean isManager = membership.getRole() == TeamRole.OWNER || membership.getRole() == TeamRole.SM;
+
+        return chatChannelRepository.findByTeamIdOrderByNameAsc(teamId)
+                .stream()
+                .filter(ch -> !Boolean.TRUE.equals(ch.getIsPrivate())
+                        || isManager
+                        || (ch.getMemberIds() != null && ch.getMemberIds().contains(userId)))
+                .map(ChatChannelResponse::from)
+                .toList();
+    }
+
+    @Transactional
+    public ChatChannelResponse createChannel(UUID teamId, UUID userId, CreateChatChannelRequest request) {
+        TeamMember membership = teamAccessGuard.requireRole(teamId, userId, TeamRole.OWNER, TeamRole.PO, TeamRole.SM);
+        String slug = normalizeChannelName(request.name());
+        if (slug.isEmpty() || "general".equals(slug)) {
+            throw new BusinessException(
+                    HttpStatus.BAD_REQUEST,
+                    "VALIDATION_ERROR",
+                    "Nombre de canal inválido o reservado ('general').",
+                    "Elige otro nombre como 'diseño', 'qa' o 'soporte'."
+            );
+        }
+        if (chatChannelRepository.existsByTeamIdAndNameIgnoreCase(teamId, slug)) {
+            throw new BusinessException(
+                    HttpStatus.CONFLICT,
+                    "CHANNEL_ALREADY_EXISTS",
+                    "Ya existe un canal llamado '#" + slug + "' en este equipo.",
+                    "Elige otro nombre para el canal."
+            );
+        }
+
+        boolean isPrivate = Boolean.TRUE.equals(request.isPrivate());
+        Set<UUID> validMemberIds = new HashSet<>();
+        if (isPrivate) {
+            Set<UUID> teamUserIds = new HashSet<>();
+            for (TeamMember tm : teamMemberRepository.findByTeamIdWithUser(teamId)) {
+                teamUserIds.add(tm.getUser().getId());
+            }
+            validMemberIds.add(userId);
+            if (request.memberIds() != null) {
+                for (UUID mId : request.memberIds()) {
+                    if (teamUserIds.contains(mId)) {
+                        validMemberIds.add(mId);
+                    }
+                }
+            }
+        }
+
+        ChatChannel channel = new ChatChannel();
+        channel.setTeam(membership.getTeam());
+        channel.setName(slug);
+        channel.setDescription(request.description() != null && !request.description().isBlank()
+                ? request.description().trim()
+                : null);
+        channel.setIsPrivate(isPrivate);
+        channel.setCreatedBy(membership.getUser());
+        channel.setMemberIds(validMemberIds);
+        channel.setCreatedAt(Instant.now());
+        channel = chatChannelRepository.saveAndFlush(channel);
+
+        ChatChannelResponse dto = ChatChannelResponse.from(channel);
+        realtimeHub.publishToTeam(teamId, "chat:channels_changed", Map.of("channelId", channel.getId().toString()));
+        return dto;
+    }
+
+    @Transactional
+    public void deleteChannel(UUID channelId, UUID userId) {
+        ChatChannel channel = chatChannelRepository.findById(channelId)
+                .orElseThrow(() -> new BusinessException(
+                        HttpStatus.NOT_FOUND,
+                        "RESOURCE_NOT_FOUND",
+                        "Canal no encontrado.",
+                        "Recarga el chat."
+                ));
+        UUID teamId = channel.getTeam().getId();
+        teamAccessGuard.requireRole(teamId, userId, TeamRole.OWNER, TeamRole.PO, TeamRole.SM);
+        chatChannelRepository.delete(channel);
+        realtimeHub.publishToTeam(teamId, "chat:channels_changed", Map.of("channelId", channelId.toString(), "deleted", true));
+    }
+
+    @Transactional(readOnly = true)
     public List<ChatMessageResponse> listMessages(UUID teamId,
                                                   UUID userId,
                                                   ChatChannelType channel,
                                                   UUID peerId,
+                                                  UUID projectId,
+                                                  UUID channelId,
                                                   int limit) {
-        teamAccessGuard.requireMembership(teamId, userId);
+        TeamMember membership = teamAccessGuard.requireMembership(teamId, userId);
         int safeLimit = Math.max(1, Math.min(limit, 100));
         PageRequest page = PageRequest.of(0, safeLimit);
 
-        List<ChatMessage> raw;
-        if (channel == ChatChannelType.DM) {
-            if (peerId == null) {
-                throw new BusinessException(
-                        HttpStatus.BAD_REQUEST,
-                        "VALIDATION_ERROR",
-                        "Debes indicar el miembro (peerId) para leer mensajes privados.",
-                        "Selecciona un compañero en la barra lateral del chat."
-                );
+        List<ChatMessage> raw = switch (channel) {
+            case DM -> {
+                if (peerId == null) {
+                    throw new BusinessException(
+                            HttpStatus.BAD_REQUEST,
+                            "VALIDATION_ERROR",
+                            "Debes indicar el miembro (peerId) para leer mensajes privados.",
+                            "Selecciona un compañero en la barra lateral del chat."
+                    );
+                }
+                yield chatMessageRepository.findDirectMessages(teamId, userId, peerId, page);
             }
-            raw = chatMessageRepository.findDirectMessages(teamId, userId, peerId, page);
-        } else {
-            raw = chatMessageRepository.findTeamChannelMessages(teamId, page);
-        }
+            case PROJECT -> {
+                if (projectId == null) {
+                    throw new BusinessException(
+                            HttpStatus.BAD_REQUEST,
+                            "VALIDATION_ERROR",
+                            "Debes indicar el proyecto (projectId).",
+                            "Selecciona un proyecto en la barra lateral del chat."
+                    );
+                }
+                requireProjectInTeam(teamId, projectId);
+                yield chatMessageRepository.findProjectMessages(teamId, projectId, page);
+            }
+            case CHANNEL -> {
+                if (channelId == null) {
+                    throw new BusinessException(
+                            HttpStatus.BAD_REQUEST,
+                            "VALIDATION_ERROR",
+                            "Debes indicar el canal (channelId).",
+                            "Selecciona un canal en la barra lateral del chat."
+                    );
+                }
+                ChatChannel ch = requireChannelAccess(teamId, channelId, membership);
+                yield chatMessageRepository.findCustomChannelMessages(teamId, ch.getId(), page);
+            }
+            case TEAM -> chatMessageRepository.findTeamChannelMessages(teamId, page);
+        };
 
         List<ChatMessage> ordered = new ArrayList<>(raw);
         Collections.reverse(ordered);
@@ -83,44 +204,64 @@ public class ChatService {
         message.setContent(request.content().trim());
         message.setCreatedAt(Instant.now());
 
-        if (request.channelType() == ChatChannelType.DM) {
-            if (request.recipientId() == null) {
-                throw new BusinessException(
-                        HttpStatus.BAD_REQUEST,
-                        "VALIDATION_ERROR",
-                        "Debes indicar un destinatario para un mensaje privado.",
-                        "Selecciona un miembro del equipo."
-                );
-            }
-            User recipient = teamMembers.stream()
-                    .map(TeamMember::getUser)
-                    .filter(u -> u.getId().equals(request.recipientId()))
-                    .findFirst()
-                    .orElseThrow(() -> new BusinessException(
+        ChatChannel customChannel = null;
+        Project targetProject = null;
+
+        switch (request.channelType()) {
+            case DM -> {
+                if (request.recipientId() == null) {
+                    throw new BusinessException(
                             HttpStatus.BAD_REQUEST,
                             "VALIDATION_ERROR",
-                            "El destinatario no pertenece a este equipo.",
-                            "Selecciona un miembro activo del equipo."
-                    ));
-            message.setRecipient(recipient);
+                            "Debes indicar un destinatario para un mensaje privado.",
+                            "Selecciona un miembro del equipo."
+                    );
+                }
+                User recipient = teamMembers.stream()
+                        .map(TeamMember::getUser)
+                        .filter(u -> u.getId().equals(request.recipientId()))
+                        .findFirst()
+                        .orElseThrow(() -> new BusinessException(
+                                HttpStatus.BAD_REQUEST,
+                                "VALIDATION_ERROR",
+                                "El destinatario no pertenece a este equipo.",
+                                "Selecciona un miembro activo del equipo."
+                        ));
+                message.setRecipient(recipient);
+            }
+            case PROJECT -> {
+                if (request.projectId() == null) {
+                    throw new BusinessException(
+                            HttpStatus.BAD_REQUEST,
+                            "VALIDATION_ERROR",
+                            "Debes indicar un proyecto.",
+                            "Selecciona un proyecto."
+                    );
+                }
+                targetProject = requireProjectInTeam(teamId, request.projectId());
+                message.setProjectId(targetProject.getId());
+            }
+            case CHANNEL -> {
+                if (request.channelId() == null) {
+                    throw new BusinessException(
+                            HttpStatus.BAD_REQUEST,
+                            "VALIDATION_ERROR",
+                            "Debes indicar un canal.",
+                            "Selecciona un canal."
+                    );
+                }
+                customChannel = requireChannelAccess(teamId, request.channelId(), membership);
+                message.setChannelId(customChannel.getId());
+            }
+            case TEAM -> {
+                // default #general
+            }
         }
 
         message = chatMessageRepository.saveAndFlush(message);
         ChatMessageResponse dto = ChatMessageResponse.from(message);
 
-        if (message.getChannelType() == ChatChannelType.TEAM) {
-            realtimeHub.publishToTeam(teamId, "chat:message", dto);
-            List<User> mentioned = MentionParser.resolveMentionedUsers(message.getContent(), teamMembers, sender.getId());
-            for (User u : mentioned) {
-                notificationService.notify(
-                        u,
-                        null,
-                        NotificationType.MENTIONED,
-                        sender.getName() + " te mencionó en el chat del equipo.",
-                        "/chat"
-                );
-            }
-        } else if (message.getRecipient() != null) {
+        if (message.getChannelType() == ChatChannelType.DM && message.getRecipient() != null) {
             realtimeHub.publishToUsers(
                     List.of(sender.getId(), message.getRecipient().getId()),
                     "chat:message",
@@ -135,6 +276,26 @@ public class ChatService {
                         "/chat?peer=" + sender.getId()
                 );
             }
+        } else if (message.getChannelType() == ChatChannelType.CHANNEL && customChannel != null && Boolean.TRUE.equals(customChannel.getIsPrivate())) {
+            final ChatChannel privCh = customChannel;
+            realtimeHub.publishToUsers(privCh.getMemberIds(), "chat:message", dto);
+            List<TeamMember> channelMembers = teamMembers.stream()
+                    .filter(tm -> privCh.getMemberIds().contains(tm.getUser().getId()))
+                    .toList();
+            notifyMentions(sender, message.getContent(), channelMembers, null, "/chat?channelId=" + privCh.getId(), "#" + privCh.getName());
+        } else {
+            realtimeHub.publishToTeam(teamId, "chat:message", dto);
+            String targetUrl = switch (message.getChannelType()) {
+                case PROJECT -> "/chat?project=" + targetProject.getId();
+                case CHANNEL -> "/chat?channelId=" + customChannel.getId();
+                default -> "/chat";
+            };
+            String place = switch (message.getChannelType()) {
+                case PROJECT -> "#" + targetProject.getName();
+                case CHANNEL -> "#" + customChannel.getName();
+                default -> "#general";
+            };
+            notifyMentions(sender, message.getContent(), teamMembers, targetProject, targetUrl, place);
         }
 
         return dto;
@@ -169,11 +330,67 @@ public class ChatService {
 
         chatMessageRepository.delete(message);
         Map<String, Object> evt = Map.of("messageId", messageId.toString(), "deleted", true);
-        if (channel == ChatChannelType.TEAM) {
-            realtimeHub.publishToTeam(teamId, "chat:deleted", evt);
-        } else {
+        if (channel == ChatChannelType.DM) {
             List<UUID> targets = recipientId != null ? List.of(senderId, recipientId) : List.of(senderId);
             realtimeHub.publishToUsers(targets, "chat:deleted", evt);
+        } else {
+            realtimeHub.publishToTeam(teamId, "chat:deleted", evt);
         }
+    }
+
+    private Project requireProjectInTeam(UUID teamId, UUID projectId) {
+        return projectRepository.findById(projectId)
+                .filter(p -> p.getTeam().getId().equals(teamId))
+                .orElseThrow(() -> new BusinessException(
+                        HttpStatus.NOT_FOUND,
+                        "RESOURCE_NOT_FOUND",
+                        "Proyecto no encontrado en este equipo.",
+                        "Selecciona un proyecto válido."
+                ));
+    }
+
+    private ChatChannel requireChannelAccess(UUID teamId, UUID channelId, TeamMember membership) {
+        ChatChannel ch = chatChannelRepository.findById(channelId)
+                .filter(c -> c.getTeam().getId().equals(teamId))
+                .orElseThrow(() -> new BusinessException(
+                        HttpStatus.NOT_FOUND,
+                        "RESOURCE_NOT_FOUND",
+                        "Canal no encontrado en este equipo.",
+                        "Recarga la lista de canales."
+                ));
+        if (Boolean.TRUE.equals(ch.getIsPrivate())) {
+            boolean isManager = membership.getRole() == TeamRole.OWNER || membership.getRole() == TeamRole.SM;
+            boolean isMember = ch.getMemberIds() != null && ch.getMemberIds().contains(membership.getUser().getId());
+            if (!isManager && !isMember) {
+                throw new BusinessException(
+                        HttpStatus.FORBIDDEN,
+                        "FORBIDDEN_CHANNEL",
+                        "Este canal es privado y no perteneces a él.",
+                        "Pide a un Owner, PO o SM que te añada al canal."
+                );
+            }
+        }
+        return ch;
+    }
+
+    private void notifyMentions(User sender, String content, List<TeamMember> scope, Project project, String url, String place) {
+        List<User> mentioned = MentionParser.resolveMentionedUsers(content, scope, sender.getId());
+        for (User u : mentioned) {
+            notificationService.notify(
+                    u,
+                    project,
+                    NotificationType.MENTIONED,
+                    sender.getName() + " te mencionó en " + place + ".",
+                    url
+            );
+        }
+    }
+
+    private String normalizeChannelName(String raw) {
+        if (raw == null) return "";
+        String nfd = Normalizer.normalize(raw.trim().toLowerCase(Locale.ROOT), Normalizer.Form.NFD);
+        return nfd.replaceAll("\\p{M}+", "")
+                .replaceAll("[^a-z0-9]+", "-")
+                .replaceAll("^-+|-+$", "");
     }
 }

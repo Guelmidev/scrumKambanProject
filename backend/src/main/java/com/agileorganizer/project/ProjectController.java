@@ -60,6 +60,13 @@ public class ProjectController {
         return projectService.updateSettings(id, principal.id(), request);
     }
 
+    @DeleteMapping("/api/projects/{id}")
+    public ResponseEntity<Void> deleteProject(@PathVariable UUID id,
+                                              @AuthenticationPrincipal AuthenticatedUser principal) {
+        projectService.deleteProject(id, principal.id());
+        return ResponseEntity.noContent().build();
+    }
+
     @GetMapping("/api/projects/{id}/export")
     public ResponseEntity<byte[]> exportProject(@PathVariable UUID id,
                                                 @RequestParam(defaultValue = "json") String format,

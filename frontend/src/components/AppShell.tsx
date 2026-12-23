@@ -4,6 +4,7 @@ import {
   BarChart3,
   CalendarDays,
   ChevronDown,
+  FolderKanban,
   FolderPlus,
   Kanban,
   KeyRound,
@@ -74,7 +75,11 @@ export function AppShell() {
   const [savingGithub, setSavingGithub] = useState(false);
 
   const visibleModules = selectedProject ? getVisibleModules(selectedProject.methodology) : [];
-  const showContextualNav = Boolean(selectedProject) && location.pathname !== '/';
+  const projectScopedRoutes = ['/board', '/calendar', '/backlog', '/sprints', '/metrics', '/settings'];
+  const isProjectRoute =
+    Boolean(selectedProject) &&
+    (location.pathname.startsWith('/projects/') || projectScopedRoutes.includes(location.pathname));
+  const showContextualNav = Boolean(selectedProject) && isProjectRoute;
 
   const switcherRef = useRef<HTMLDivElement>(null);
   const profileRef = useRef<HTMLDivElement>(null);
@@ -253,6 +258,45 @@ export function AppShell() {
           )}
         </div>
 
+        {/* Nivel EQUIPO: Proyectos, Equipo y Chat claramente separados del proyecto */}
+        {selectedTeam && (
+          <div className="hidden items-center gap-1 rounded-md border border-border-subtle bg-app p-0.5 lg:flex shrink-0">
+            <NavLink
+              to="/projects"
+              className={({ isActive }) =>
+                `inline-flex items-center gap-1.5 rounded px-2.5 py-1 text-xs font-medium transition-colors ${
+                  isActive ? 'bg-surface text-accent shadow-xs' : 'text-text-secondary hover:text-text-primary'
+                }`
+              }
+            >
+              <FolderKanban className="h-3.5 w-3.5" />
+              Proyectos
+            </NavLink>
+            <NavLink
+              to="/team"
+              className={({ isActive }) =>
+                `inline-flex items-center gap-1.5 rounded px-2.5 py-1 text-xs font-medium transition-colors ${
+                  isActive ? 'bg-surface text-accent shadow-xs' : 'text-text-secondary hover:text-text-primary'
+                }`
+              }
+            >
+              <Users className="h-3.5 w-3.5" />
+              Equipo
+            </NavLink>
+            <NavLink
+              to="/chat"
+              className={({ isActive }) =>
+                `inline-flex items-center gap-1.5 rounded px-2.5 py-1 text-xs font-medium transition-colors ${
+                  isActive ? 'bg-surface text-accent shadow-xs' : 'text-text-secondary hover:text-text-primary'
+                }`
+              }
+            >
+              <MessageCircle className="h-3.5 w-3.5" />
+              Chat
+            </NavLink>
+          </div>
+        )}
+
         {/* 3. Barra de búsqueda directa y visible (sin Ctrl+K) */}
         <div className="relative hidden flex-1 max-w-md md:block">
           <Search className="pointer-events-none absolute left-2.5 top-1/2 h-4 w-4 -translate-y-1/2 text-text-secondary" />
@@ -420,10 +464,15 @@ export function AppShell() {
             const meta = MODULE_NAV_META[mod.key];
             if (!meta) return null;
             const Icon = meta.icon;
+            const to =
+              mod.key === 'chat' && selectedProject
+                ? `/chat?project=${selectedProject.id}`
+                : meta.to;
+            const label = mod.key === 'chat' ? 'Chat del proyecto' : meta.label;
             return (
               <NavLink
                 key={mod.key}
-                to={meta.to}
+                to={to}
                 className={({ isActive }) =>
                   `inline-flex h-full shrink-0 items-center gap-1.5 border-b-2 px-3 text-xs font-medium transition-colors ${
                     isActive
@@ -433,7 +482,7 @@ export function AppShell() {
                 }
               >
                 <Icon className="h-3.5 w-3.5 shrink-0" />
-                {meta.label}
+                {label}
               </NavLink>
             );
           })}

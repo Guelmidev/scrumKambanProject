@@ -21,12 +21,32 @@ export type NotificationType =
   | 'MENTIONED'
   | 'DIRECT_MESSAGE';
 export type CommitLinkStatus = 'LINKED' | 'SUGGESTED' | 'IGNORED';
-export type ChatChannelType = 'TEAM' | 'DM';
+export type ChatChannelType = 'TEAM' | 'PROJECT' | 'CHANNEL' | 'DM';
+
+export interface ChatChannel {
+  id: string;
+  teamId: string;
+  name: string;
+  description: string | null;
+  isPrivate: boolean;
+  createdById: string;
+  memberIds: string[];
+  createdAt: string;
+}
+
+export interface CreateChatChannelRequest {
+  name: string;
+  description?: string;
+  isPrivate: boolean;
+  memberIds?: string[];
+}
 
 export interface ChatMessage {
   id: string;
   teamId: string;
   channelType: ChatChannelType;
+  projectId: string | null;
+  channelId: string | null;
   senderId: string;
   senderName: string;
   senderAvatarUrl: string | null;
@@ -40,6 +60,8 @@ export interface ChatMessage {
 export interface SendChatMessageRequest {
   channelType: ChatChannelType;
   recipientId?: string;
+  projectId?: string;
+  channelId?: string;
   content: string;
 }
 

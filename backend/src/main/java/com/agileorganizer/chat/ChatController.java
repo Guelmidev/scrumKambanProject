@@ -1,6 +1,8 @@
 package com.agileorganizer.chat;
 
+import com.agileorganizer.chat.dto.ChatChannelResponse;
 import com.agileorganizer.chat.dto.ChatMessageResponse;
+import com.agileorganizer.chat.dto.CreateChatChannelRequest;
 import com.agileorganizer.chat.dto.SendChatMessageRequest;
 import com.agileorganizer.security.AuthenticatedUser;
 import jakarta.validation.Valid;
@@ -21,14 +23,40 @@ public class ChatController {
         this.chatService = chatService;
     }
 
+    @GetMapping("/api/teams/{teamId}/chat/channels")
+    public List<ChatChannelResponse> listChannels(
+            @PathVariable UUID teamId,
+            @AuthenticationPrincipal AuthenticatedUser principal) {
+        return chatService.listChannels(teamId, principal.id());
+    }
+
+    @PostMapping("/api/teams/{teamId}/chat/channels")
+    public ResponseEntity<ChatChannelResponse> createChannel(
+            @PathVariable UUID teamId,
+            @Valid @RequestBody CreateChatChannelRequest request,
+            @AuthenticationPrincipal AuthenticatedUser principal) {
+        return ResponseEntity.status(HttpStatus.CREATED)
+                .body(chatService.createChannel(teamId, principal.id(), request));
+    }
+
+    @DeleteMapping("/api/chat/channels/{channelId}")
+    public ResponseEntity<Void> deleteChannel(
+            @PathVariable UUID channelId,
+            @AuthenticationPrincipal AuthenticatedUser principal) {
+        chatService.deleteChannel(channelId, principal.id());
+        return ResponseEntity.noContent().build();
+    }
+
     @GetMapping("/api/teams/{teamId}/chat/messages")
     public List<ChatMessageResponse> listMessages(
             @PathVariable UUID teamId,
             @RequestParam(defaultValue = "TEAM") ChatChannelType channel,
             @RequestParam(required = false) UUID peerId,
+            @RequestParam(required = false) UUID projectId,
+            @RequestParam(required = false) UUID channelId,
             @RequestParam(defaultValue = "50") int limit,
             @AuthenticationPrincipal AuthenticatedUser principal) {
-        return chatService.listMessages(teamId, principal.id(), channel, peerId, limit);
+        return chatService.listMessages(teamId, principal.id(), channel, peerId, projectId, channelId, limit);
     }
 
     @PostMapping("/api/teams/{teamId}/chat/messages")

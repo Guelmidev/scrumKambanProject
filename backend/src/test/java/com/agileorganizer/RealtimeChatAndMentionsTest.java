@@ -165,6 +165,89 @@ class RealtimeChatAndMentionsTest {
                 .andExpect(jsonPath("$.chatWebhookUrl").value("https://hooks.slack.com/services/TEST/TEST/TEST"));
     }
 
+    @Test
+    void projectChatCustomChannelsPrivateVisibilityAndDeleteProject() throws Exception {
+        Fixture f = setupTwoMemberTeam();
+
+        // Project chat message
+        mockMvc.perform(post("/api/teams/{id}/chat/messages", f.teamId)
+                        .cookie(f.ownerCookie)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(objectMapper.writeValueAsString(Map.of(
+                                "channelType", "PROJECT",
+                                "projectId", f.projectId,
+                                "content", "Mensaje del proyecto"
+                        ))))
+                .andExpect(status().isCreated())
+                .andExpect(jsonPath("$.channelType").value("PROJECT"))
+                .andExpect(jsonPath("$.projectId").value(f.projectId));
+
+        mockMvc.perform(get("/api/teams/{id}/chat/messages", f.teamId)
+                        .param("channel", "PROJECT")
+                        .param("projectId", f.projectId)
+                        .cookie(f.devCookie))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$", hasSize(1)))
+                .andExpect(jsonPath("$[0].content").value("Mensaje del proyecto"));
+
+        // DEV cannot create custom channels
+        mockMvc.perform(post("/api/teams/{id}/chat/channels", f.teamId)
+                        .cookie(f.devCookie)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(objectMapper.writeValueAsString(Map.of(
+                                "name", "dev-only",
+                                "isPrivate", false
+                        ))))
+                .andExpect(status().isForbidden());
+
+        // OWNER creates private channel without dev
+        MvcResult privRes = mockMvc.perform(post("/api/teams/{id}/chat/channels", f.teamId)
+                        .cookie(f.ownerCookie)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(objectMapper.writeValueAsString(Map.of(
+                                "name", "Dirección Privada",
+                                "description", "Solo leads",
+                                "isPrivate", true
+                        ))))
+                .andExpect(status().isCreated())
+                .andExpect(jsonPath("$.name").value("direccion-privada"))
+                .andExpect(jsonPath("$.isPrivate").value(true))
+                .andReturn();
+        String privateChannelId = objectMapper.readTree(privRes.getResponse().getContentAsString()).get("id").asText();
+
+        // DEV does not see private channel and gets 403 reading it
+        mockMvc.perform(get("/api/teams/{id}/chat/channels", f.teamId).cookie(f.devCookie))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$", hasSize(0)));
+
+        mockMvc.perform(get("/api/teams/{id}/chat/messages", f.teamId)
+                        .param("channel", "CHANNEL")
+                        .param("channelId", privateChannelId)
+                        .cookie(f.devCookie))
+                .andExpect(status().isForbidden());
+
+        // OWNER posts and deletes private channel
+        mockMvc.perform(post("/api/teams/{id}/chat/messages", f.teamId)
+                        .cookie(f.ownerCookie)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(objectMapper.writeValueAsString(Map.of(
+                                "channelType", "CHANNEL",
+                                "channelId", privateChannelId,
+                                "content", "Tema confidencial"
+                        ))))
+                .andExpect(status().isCreated());
+
+        mockMvc.perform(delete("/api/chat/channels/{id}", privateChannelId).cookie(f.ownerCookie))
+                .andExpect(status().isNoContent());
+
+        // Delete project: DEV forbidden, OWNER succeeds
+        mockMvc.perform(delete("/api/projects/{id}", f.projectId).cookie(f.devCookie))
+                .andExpect(status().isForbidden());
+
+        mockMvc.perform(delete("/api/projects/{id}", f.projectId).cookie(f.ownerCookie))
+                .andExpect(status().isNoContent());
+    }
+
     private Fixture setupTwoMemberTeam() throws Exception {
         String ownerEmail = "owner-" + UUID.randomUUID() + "@test.local";
         MvcResult ownerReg = mockMvc.perform(post("/api/auth/register")
