@@ -50,6 +50,7 @@ public class ItemService {
     private final TaskCommentRepository taskCommentRepository;
     private final GitHubCommitLinkRepository commitLinkRepository;
     private final ItemAttachmentRepository attachmentRepository;
+    private final ItemDependencyRepository itemDependencyRepository;
     private final ProjectRepository projectRepository;
     private final SprintRepository sprintRepository;
     private final TeamMemberRepository teamMemberRepository;
@@ -64,6 +65,7 @@ public class ItemService {
                        TaskCommentRepository taskCommentRepository,
                        GitHubCommitLinkRepository commitLinkRepository,
                        ItemAttachmentRepository attachmentRepository,
+                       ItemDependencyRepository itemDependencyRepository,
                        ProjectRepository projectRepository,
                        SprintRepository sprintRepository,
                        TeamMemberRepository teamMemberRepository,
@@ -77,6 +79,7 @@ public class ItemService {
         this.taskCommentRepository = taskCommentRepository;
         this.commitLinkRepository = commitLinkRepository;
         this.attachmentRepository = attachmentRepository;
+        this.itemDependencyRepository = itemDependencyRepository;
         this.projectRepository = projectRepository;
         this.sprintRepository = sprintRepository;
         this.teamMemberRepository = teamMemberRepository;
@@ -172,6 +175,14 @@ public class ItemService {
             long completed = row[2] != null ? ((Number) row[2]).longValue() : 0L;
             checklistCounts.put(rowItemId, new long[]{total, completed});
         }
+        // Single batch query for open blockers per item
+        Map<UUID, Long> openBlockersByItem = new HashMap<>();
+        for (ItemDependency dep : itemDependencyRepository.findByItemIdInWithDependsOn(itemIds)) {
+            BacklogItem blocker = dep.getDependsOn();
+            if (blocker != null && blocker.getDeletedAt() == null && blocker.getStatus() != ItemStatus.DONE) {
+                openBlockersByItem.merge(dep.getItem().getId(), 1L, Long::sum);
+            }
+        }
 
         return items.stream()
                 .map(item -> {
@@ -194,7 +205,10 @@ public class ItemService {
                             latestSuggestedId,
                             linkDtos,
                             attachmentCounts.getOrDefault(item.getId(), 0L),
-                            List.of()
+                            List.of(),
+                            List.of(),
+                            List.of(),
+                            openBlockersByItem.getOrDefault(item.getId(), 0L)
                     );
                 })
                 .toList();
@@ -547,6 +561,9 @@ public class ItemService {
         item = backlogItemRepository.saveAndFlush(item);
         auditLogService.log(project, item, item.getSprintId(), actor, "status", from.name(), target.name());
         emitTransitionNotifications(project, item, actor, from, target);
+        if (target == ItemStatus.DONE) {
+            notifyUnblockedDependents(project, item, actor);
+        }
         realtimeHub.publishToProject(project.getId(), "board:changed", Map.of("itemId", item.getId().toString(), "action", "transitioned", "status", target.name()));
         if (target == ItemStatus.IN_REVIEW || target == ItemStatus.DONE) {
             externalChatWebhookService.sendAsync(
@@ -916,6 +933,122 @@ public class ItemService {
                 ));
     }
 
+    @Transactional
+    public BacklogItemResponse addDependency(UUID itemId, UUID dependsOnItemId, UUID userId) {
+        if (itemId.equals(dependsOnItemId)) {
+            throw new BusinessException(
+                    HttpStatus.BAD_REQUEST,
+                    "VALIDATION_ERROR",
+                    "Una tarea no puede depender de sí misma.",
+                    "Selecciona otra tarea del mismo proyecto."
+            );
+        }
+        BacklogItem item = findActiveItemOrThrow(itemId);
+        TeamAccessGuard.ProjectContext ctx = teamAccessGuard.requireProjectMembership(item.getProject().getId(), userId);
+        BacklogItem dependsOn = findActiveItemOrThrow(dependsOnItemId);
+
+        if (!item.getProject().getId().equals(dependsOn.getProject().getId())) {
+            throw new BusinessException(
+                    HttpStatus.BAD_REQUEST,
+                    "VALIDATION_ERROR",
+                    "Ambas tareas deben pertenecer al mismo proyecto.",
+                    "Elige una tarea de este proyecto como dependencia."
+            );
+        }
+
+        if (itemDependencyRepository.existsByItemIdAndDependsOnId(itemId, dependsOnItemId)) {
+            return toDetailedResponse(item);
+        }
+
+        if (wouldCreateCycle(item.getProject().getId(), itemId, dependsOnItemId)) {
+            throw new BusinessException(
+                    HttpStatus.BAD_REQUEST,
+                    "DEPENDENCY_CYCLE",
+                    "Añadir esta dependencia crearía un ciclo circular.",
+                    "Revisa la cadena de bloqueos antes de vincular estas tareas."
+            );
+        }
+
+        ItemDependency dep = new ItemDependency();
+        dep.setItem(item);
+        dep.setDependsOn(dependsOn);
+        dep.setCreatedAt(Instant.now());
+        itemDependencyRepository.saveAndFlush(dep);
+
+        auditLogService.log(
+                item.getProject(), item, item.getSprintId(), ctx.membership().getUser(),
+                "dependency", null, "Bloqueada por " + dependsOn.getItemKey()
+        );
+        realtimeHub.publishToProject(item.getProject().getId(), "board:changed",
+                Map.of("itemId", item.getId().toString(), "action", "dependency_added"));
+        return toDetailedResponse(item);
+    }
+
+    @Transactional
+    public BacklogItemResponse removeDependency(UUID itemId, UUID dependsOnItemId, UUID userId) {
+        BacklogItem item = findActiveItemOrThrow(itemId);
+        TeamAccessGuard.ProjectContext ctx = teamAccessGuard.requireProjectMembership(item.getProject().getId(), userId);
+        if (itemDependencyRepository.existsByItemIdAndDependsOnId(itemId, dependsOnItemId)) {
+            String key = backlogItemRepository.findById(dependsOnItemId)
+                    .map(BacklogItem::getItemKey)
+                    .orElse(dependsOnItemId.toString());
+            itemDependencyRepository.deleteByItemIdAndDependsOnId(itemId, dependsOnItemId);
+            auditLogService.log(
+                    item.getProject(), item, item.getSprintId(), ctx.membership().getUser(),
+                    "dependency", "Bloqueada por " + key, null
+            );
+            realtimeHub.publishToProject(item.getProject().getId(), "board:changed",
+                    Map.of("itemId", item.getId().toString(), "action", "dependency_removed"));
+        }
+        return toDetailedResponse(item);
+    }
+
+    private boolean wouldCreateCycle(UUID projectId, UUID itemId, UUID newDependsOnId) {
+        Map<UUID, List<UUID>> adj = new HashMap<>();
+        for (ItemDependency d : itemDependencyRepository.findAllByProjectId(projectId)) {
+            adj.computeIfAbsent(d.getItem().getId(), ignored -> new ArrayList<>()).add(d.getDependsOn().getId());
+        }
+        Deque<UUID> queue = new ArrayDeque<>();
+        Set<UUID> visited = new HashSet<>();
+        queue.add(newDependsOnId);
+        visited.add(newDependsOnId);
+        while (!queue.isEmpty()) {
+            UUID curr = queue.poll();
+            if (curr.equals(itemId)) {
+                return true;
+            }
+            for (UUID next : adj.getOrDefault(curr, List.of())) {
+                if (visited.add(next)) {
+                    queue.add(next);
+                }
+            }
+        }
+        return false;
+    }
+
+    private void notifyUnblockedDependents(Project project, BacklogItem completedBlocker, User actor) {
+        List<ItemDependency> dependents = itemDependencyRepository.findByDependsOnIdWithItem(completedBlocker.getId());
+        for (ItemDependency depLink : dependents) {
+            BacklogItem depItem = depLink.getItem();
+            if (depItem.getDeletedAt() != null || depItem.getStatus() == ItemStatus.DONE) {
+                continue;
+            }
+            boolean stillBlocked = itemDependencyRepository.findByItemIdWithDependsOn(depItem.getId())
+                    .stream()
+                    .map(ItemDependency::getDependsOn)
+                    .anyMatch(b -> b.getDeletedAt() == null && !b.getId().equals(completedBlocker.getId()) && b.getStatus() != ItemStatus.DONE);
+            if (!stillBlocked && depItem.getAssignee() != null && !depItem.getAssignee().getId().equals(actor.getId())) {
+                notificationService.notify(
+                        depItem.getAssignee(),
+                        project,
+                        NotificationType.DEPENDENCY_UNBLOCKED,
+                        "La tarea " + depItem.getItemKey() + " ha quedado desbloqueada al completarse " + completedBlocker.getItemKey() + ".",
+                        "/projects/" + project.getId() + "/board?item=" + depItem.getId()
+                );
+            }
+        }
+    }
+
     private BacklogItemResponse toDetailedResponse(BacklogItem item) {
         List<ChecklistItemResponse> checklist = checklistItemRepository.findByItemIdOrderByPositionAsc(item.getId())
                 .stream()
@@ -938,6 +1071,19 @@ public class ItemService {
                 .stream()
                 .map(AttachmentResponse::from)
                 .toList();
+        List<ItemDependencySummary> blockedBy = itemDependencyRepository.findByItemIdWithDependsOn(item.getId())
+                .stream()
+                .map(ItemDependency::getDependsOn)
+                .filter(d -> d.getDeletedAt() == null)
+                .map(ItemDependencySummary::from)
+                .toList();
+        List<ItemDependencySummary> blocks = itemDependencyRepository.findByDependsOnIdWithItem(item.getId())
+                .stream()
+                .map(ItemDependency::getItem)
+                .filter(d -> d.getDeletedAt() == null)
+                .map(ItemDependencySummary::from)
+                .toList();
+        long openBlockers = blockedBy.stream().filter(b -> b.status() != ItemStatus.DONE).count();
         return BacklogItemResponse.from(
                 item,
                 checklist.size(),
@@ -949,7 +1095,10 @@ public class ItemService {
                 latestSuggestedId,
                 linkDtos,
                 attachments.size(),
-                attachments
+                attachments,
+                blockedBy,
+                blocks,
+                openBlockers
         );
     }
 

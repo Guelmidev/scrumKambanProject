@@ -47,7 +47,10 @@ public record BacklogItemResponse(
         UUID coverAttachmentId,
         String coverUrl,
         long attachmentCount,
-        List<AttachmentResponse> attachments
+        List<AttachmentResponse> attachments,
+        List<ItemDependencySummary> blockedBy,
+        List<ItemDependencySummary> blocks,
+        long openBlockerCount
 ) {
     public static BacklogItemResponse from(BacklogItem item,
                                            long checklistTotal,
@@ -79,6 +82,28 @@ public record BacklogItemResponse(
                                            List<GitHubCommitLinkResponse> commitLinks,
                                            long attachmentCount,
                                            List<AttachmentResponse> attachments) {
+        return from(
+                item, checklistTotal, checklistCompleted, checklist, comments,
+                latestCommitUrl, hasSuggestedCommits, latestSuggestedCommitLinkId,
+                commitLinks, attachmentCount, attachments,
+                List.of(), List.of(), 0L
+        );
+    }
+
+    public static BacklogItemResponse from(BacklogItem item,
+                                           long checklistTotal,
+                                           long checklistCompleted,
+                                           List<ChecklistItemResponse> checklist,
+                                           List<CommentResponse> comments,
+                                           String latestCommitUrl,
+                                           boolean hasSuggestedCommits,
+                                           UUID latestSuggestedCommitLinkId,
+                                           List<GitHubCommitLinkResponse> commitLinks,
+                                           long attachmentCount,
+                                           List<AttachmentResponse> attachments,
+                                           List<ItemDependencySummary> blockedBy,
+                                           List<ItemDependencySummary> blocks,
+                                           long openBlockerCount) {
         UUID coverId = item.getCoverAttachmentId();
         String coverUrl = coverId != null ? "/api/attachments/" + coverId + "/download" : null;
         Instant statusChangedAt = item.getStatusChangedAt() != null
@@ -120,7 +145,10 @@ public record BacklogItemResponse(
                 coverId,
                 coverUrl,
                 attachmentCount,
-                attachments != null ? attachments : List.of()
+                attachments != null ? attachments : List.of(),
+                blockedBy != null ? blockedBy : List.of(),
+                blocks != null ? blocks : List.of(),
+                openBlockerCount
         );
     }
 }

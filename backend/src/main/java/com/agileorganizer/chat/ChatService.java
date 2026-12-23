@@ -2,7 +2,10 @@ package com.agileorganizer.chat;
 
 import com.agileorganizer.chat.dto.ChatChannelResponse;
 import com.agileorganizer.chat.dto.ChatMessageResponse;
+import com.agileorganizer.chat.dto.ChatTypingRequest;
+import com.agileorganizer.chat.dto.ChatUnreadSummaryResponse;
 import com.agileorganizer.chat.dto.CreateChatChannelRequest;
+import com.agileorganizer.chat.dto.MarkChatReadRequest;
 import com.agileorganizer.chat.dto.SendChatMessageRequest;
 import com.agileorganizer.exception.BusinessException;
 import com.agileorganizer.notification.NotificationService;
@@ -29,6 +32,7 @@ public class ChatService {
 
     private final ChatMessageRepository chatMessageRepository;
     private final ChatChannelRepository chatChannelRepository;
+    private final ChatReadStateRepository chatReadStateRepository;
     private final ProjectRepository projectRepository;
     private final TeamMemberRepository teamMemberRepository;
     private final TeamAccessGuard teamAccessGuard;
@@ -37,6 +41,7 @@ public class ChatService {
 
     public ChatService(ChatMessageRepository chatMessageRepository,
                        ChatChannelRepository chatChannelRepository,
+                       ChatReadStateRepository chatReadStateRepository,
                        ProjectRepository projectRepository,
                        TeamMemberRepository teamMemberRepository,
                        TeamAccessGuard teamAccessGuard,
@@ -44,6 +49,7 @@ public class ChatService {
                        RealtimeHub realtimeHub) {
         this.chatMessageRepository = chatMessageRepository;
         this.chatChannelRepository = chatChannelRepository;
+        this.chatReadStateRepository = chatReadStateRepository;
         this.projectRepository = projectRepository;
         this.teamMemberRepository = teamMemberRepository;
         this.teamAccessGuard = teamAccessGuard;
@@ -259,6 +265,12 @@ public class ChatService {
         }
 
         message = chatMessageRepository.saveAndFlush(message);
+        upsertReadState(membership, resolveScopeKey(
+                message.getChannelType(),
+                message.getRecipient() != null ? message.getRecipient().getId() : null,
+                message.getProjectId(),
+                message.getChannelId()
+        ), message.getCreatedAt());
         ChatMessageResponse dto = ChatMessageResponse.from(message);
 
         if (message.getChannelType() == ChatChannelType.DM && message.getRecipient() != null) {
@@ -299,6 +311,145 @@ public class ChatService {
         }
 
         return dto;
+    }
+
+    @Transactional(readOnly = true)
+    public ChatUnreadSummaryResponse getUnreadCounts(UUID teamId, UUID userId) {
+        TeamMember membership = teamAccessGuard.requireMembership(teamId, userId);
+        boolean isManager = membership.getRole() == TeamRole.OWNER || membership.getRole() == TeamRole.SM;
+
+        Map<String, Instant> readByScope = new HashMap<>();
+        for (ChatReadState state : chatReadStateRepository.findByTeamIdAndUserId(teamId, userId)) {
+            readByScope.put(state.getScopeKey(), state.getLastReadAt());
+        }
+
+        Map<String, Long> byScope = new LinkedHashMap<>();
+        long total = 0;
+
+        long teamUnread = chatMessageRepository.countUnreadTeamMessages(
+                teamId, userId, readByScope.getOrDefault("TEAM", Instant.EPOCH));
+        if (teamUnread > 0) {
+            byScope.put("TEAM", teamUnread);
+            total += teamUnread;
+        }
+
+        for (Project project : projectRepository.findByTeamId(teamId)) {
+            String key = "PROJECT:" + project.getId();
+            long count = chatMessageRepository.countUnreadProjectMessages(
+                    teamId, project.getId(), userId, readByScope.getOrDefault(key, Instant.EPOCH));
+            if (count > 0) {
+                byScope.put(key, count);
+                total += count;
+            }
+        }
+
+        for (ChatChannel ch : chatChannelRepository.findByTeamIdOrderByNameAsc(teamId)) {
+            boolean visible = !Boolean.TRUE.equals(ch.getIsPrivate())
+                    || isManager
+                    || (ch.getMemberIds() != null && ch.getMemberIds().contains(userId));
+            if (!visible) continue;
+            String key = "CHANNEL:" + ch.getId();
+            long count = chatMessageRepository.countUnreadCustomChannelMessages(
+                    teamId, ch.getId(), userId, readByScope.getOrDefault(key, Instant.EPOCH));
+            if (count > 0) {
+                byScope.put(key, count);
+                total += count;
+            }
+        }
+
+        for (TeamMember tm : teamMemberRepository.findByTeamIdWithUser(teamId)) {
+            UUID peerId = tm.getUser().getId();
+            if (peerId.equals(userId)) continue;
+            String key = "DM:" + peerId;
+            long count = chatMessageRepository.countUnreadDirectMessages(
+                    teamId, peerId, userId, readByScope.getOrDefault(key, Instant.EPOCH));
+            if (count > 0) {
+                byScope.put(key, count);
+                total += count;
+            }
+        }
+
+        return new ChatUnreadSummaryResponse(total, byScope);
+    }
+
+    @Transactional
+    public void markRead(UUID teamId, UUID userId, MarkChatReadRequest request) {
+        TeamMember membership = teamAccessGuard.requireMembership(teamId, userId);
+        if (request.channelType() == ChatChannelType.PROJECT && request.projectId() != null) {
+            requireProjectInTeam(teamId, request.projectId());
+        } else if (request.channelType() == ChatChannelType.CHANNEL && request.channelId() != null) {
+            requireChannelAccess(teamId, request.channelId(), membership);
+        }
+        String scopeKey = resolveScopeKey(request.channelType(), request.peerId(), request.projectId(), request.channelId());
+        if (scopeKey == null) {
+            throw new BusinessException(
+                    HttpStatus.BAD_REQUEST,
+                    "VALIDATION_ERROR",
+                    "Faltan parámetros del canal para marcar como leído.",
+                    "Indica peerId, projectId o channelId según el tipo de canal."
+            );
+        }
+        upsertReadState(membership, scopeKey, Instant.now());
+    }
+
+    @Transactional(readOnly = true)
+    public void sendTyping(UUID teamId, UUID userId, ChatTypingRequest request) {
+        TeamMember membership = teamAccessGuard.requireMembership(teamId, userId);
+        User sender = membership.getUser();
+        Map<String, Object> payload = new LinkedHashMap<>();
+        payload.put("userId", sender.getId().toString());
+        payload.put("userName", sender.getName());
+        payload.put("channelType", request.channelType().name());
+        if (request.projectId() != null) payload.put("projectId", request.projectId().toString());
+        if (request.channelId() != null) payload.put("channelId", request.channelId().toString());
+        if (request.recipientId() != null) payload.put("recipientId", request.recipientId().toString());
+
+        switch (request.channelType()) {
+            case DM -> {
+                if (request.recipientId() == null) return;
+                realtimeHub.publishToUsers(List.of(request.recipientId()), "chat:typing", payload);
+            }
+            case PROJECT -> {
+                if (request.projectId() == null) return;
+                requireProjectInTeam(teamId, request.projectId());
+                realtimeHub.publishToTeam(teamId, "chat:typing", payload);
+            }
+            case CHANNEL -> {
+                if (request.channelId() == null) return;
+                ChatChannel ch = requireChannelAccess(teamId, request.channelId(), membership);
+                if (Boolean.TRUE.equals(ch.getIsPrivate())) {
+                    realtimeHub.publishToUsers(ch.getMemberIds(), "chat:typing", payload);
+                } else {
+                    realtimeHub.publishToTeam(teamId, "chat:typing", payload);
+                }
+            }
+            case TEAM -> realtimeHub.publishToTeam(teamId, "chat:typing", payload);
+        }
+    }
+
+    private String resolveScopeKey(ChatChannelType type, UUID peerId, UUID projectId, UUID channelId) {
+        return switch (type) {
+            case TEAM -> "TEAM";
+            case PROJECT -> projectId != null ? "PROJECT:" + projectId : null;
+            case CHANNEL -> channelId != null ? "CHANNEL:" + channelId : null;
+            case DM -> peerId != null ? "DM:" + peerId : null;
+        };
+    }
+
+    private void upsertReadState(TeamMember membership, String scopeKey, Instant timestamp) {
+        if (scopeKey == null) return;
+        UUID teamId = membership.getTeam().getId();
+        UUID userId = membership.getUser().getId();
+        ChatReadState state = chatReadStateRepository.findByTeamIdAndUserIdAndScopeKey(teamId, userId, scopeKey)
+                .orElseGet(() -> {
+                    ChatReadState fresh = new ChatReadState();
+                    fresh.setTeam(membership.getTeam());
+                    fresh.setUser(membership.getUser());
+                    fresh.setScopeKey(scopeKey);
+                    return fresh;
+                });
+        state.setLastReadAt(timestamp);
+        chatReadStateRepository.save(state);
     }
 
     @Transactional

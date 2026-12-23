@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState, type ClipboardEvent, type DragEvent, type FormEvent } from 'react';
 import {
+  Activity,
   AlertOctagon,
   AtSign,
   Check,
@@ -11,6 +12,7 @@ import {
   FileText,
   GitCommitHorizontal,
   Image as ImageIcon,
+  Link2,
   Loader2,
   MessageSquare,
   Mic,
@@ -31,6 +33,7 @@ import { useToast } from './ToastProvider';
 import { Avatar } from './Avatar';
 import { RichMarkdown } from './RichMarkdown';
 import { AttachmentLightbox } from './AttachmentLightbox';
+import { ActivityTimeline } from './ActivityTimeline';
 import {
   FIBONACCI_POINTS,
   formatLocalDateTime,
@@ -41,6 +44,7 @@ import {
   TYPE_LABELS,
 } from '../utils/methodology';
 import type {
+  ActivityLogEntry,
   Attachment,
   BacklogItem,
   ItemStatus,
@@ -115,6 +119,13 @@ export function TaskDetailDrawer({
 
   const [deleting, setDeleting] = useState(false);
   const [confirmingLinkId, setCommitBusyId] = useState<string | null>(null);
+
+  // Dependencies & Activity timeline state
+  const [projectItems, setProjectItems] = useState<BacklogItem[]>([]);
+  const [selectedBlockerId, setSelectedBlockerId] = useState('');
+  const [depBusy, setDepBusy] = useState(false);
+  const [itemActivity, setItemActivity] = useState<ActivityLogEntry[]>([]);
+  const [loadingActivity, setLoadingActivity] = useState(false);
 
   // Media / Attachments state
   const [uploading, setUploading] = useState(false);
@@ -242,6 +253,8 @@ export function TaskDetailDrawer({
     setLightboxIndex(null);
     setEditingCommentId(null);
     setMentionOpen(false);
+    setSelectedBlockerId('');
+    setLoadingActivity(true);
     itemApi
       .getItem(itemId)
       .then((data) => {
@@ -255,6 +268,23 @@ export function TaskDetailDrawer({
       })
       .finally(() => {
         if (active) setLoading(false);
+      });
+    itemApi
+      .listItems(project.id)
+      .then((list) => {
+        if (active) setProjectItems(list);
+      })
+      .catch(() => {});
+    itemApi
+      .listItemActivity(itemId, 20)
+      .then((act) => {
+        if (active) setItemActivity(act);
+      })
+      .catch(() => {
+        if (active) setItemActivity([]);
+      })
+      .finally(() => {
+        if (active) setLoadingActivity(false);
       });
     return () => {
       active = false;
@@ -580,6 +610,41 @@ export function TaskDetailDrawer({
       showError(err, 'No se pudo descartar la sugerencia.');
     } finally {
       setCommitBusyId(null);
+    }
+  };
+
+  const handleAddDependency = async () => {
+    const startItem = itemRef.current;
+    if (!startItem || !selectedBlockerId) return;
+    setDepBusy(true);
+    try {
+      const updated = await itemApi.addDependency(startItem.id, selectedBlockerId);
+      hydrate(updated);
+      onItemChanged(updated);
+      setSelectedBlockerId('');
+      showSuccess('Dependencia añadida.');
+      itemApi.listItemActivity(startItem.id, 20).then(setItemActivity).catch(() => {});
+    } catch (err) {
+      showError(err, 'No se pudo añadir la dependencia.');
+    } finally {
+      setDepBusy(false);
+    }
+  };
+
+  const handleRemoveDependency = async (dependsOnId: string) => {
+    const startItem = itemRef.current;
+    if (!startItem) return;
+    setDepBusy(true);
+    try {
+      const updated = await itemApi.removeDependency(startItem.id, dependsOnId);
+      hydrate(updated);
+      onItemChanged(updated);
+      showSuccess('Dependencia eliminada.');
+      itemApi.listItemActivity(startItem.id, 20).then(setItemActivity).catch(() => {});
+    } catch (err) {
+      showError(err, 'No se pudo eliminar la dependencia.');
+    } finally {
+      setDepBusy(false);
     }
   };
 
@@ -971,6 +1036,108 @@ export function TaskDetailDrawer({
                   Añadir
                 </button>
               </form>
+            </section>
+
+            {/* Dependencias entre tareas */}
+            <section className="border-t border-border-subtle pt-4 space-y-2.5">
+              <div className="flex items-center justify-between">
+                <h3 className="flex items-center gap-2 text-xs font-semibold uppercase tracking-wide text-text-primary">
+                  <Link2 className="h-4 w-4 text-text-secondary" />
+                  Dependencias
+                </h3>
+                {(item.openBlockerCount ?? 0) > 0 && (
+                  <span className="ao-badge-warn rounded border px-1.5 py-0.5 text-[10px] font-medium tabular-nums">
+                    {item.openBlockerCount} abierta{item.openBlockerCount === 1 ? '' : 's'}
+                  </span>
+                )}
+              </div>
+
+              {(item.blockedBy ?? []).length > 0 && (
+                <div className="space-y-1">
+                  <p className="text-[10px] font-medium uppercase tracking-wider text-text-secondary">
+                    Bloqueada por
+                  </p>
+                  {(item.blockedBy ?? []).map((dep) => (
+                    <div
+                      key={dep.id}
+                      className="flex items-center justify-between gap-2 rounded-md border border-border-subtle bg-app px-2.5 py-1.5 text-xs"
+                    >
+                      <span className="flex min-w-0 items-center gap-2">
+                        <span className="shrink-0 font-mono text-[10px] text-text-secondary">
+                          {dep.itemKey}
+                        </span>
+                        <span className={`truncate ${dep.status === 'DONE' ? 'line-through text-text-secondary' : 'text-text-primary'}`}>
+                          {dep.title}
+                        </span>
+                      </span>
+                      <div className="flex shrink-0 items-center gap-1.5">
+                        <span className="rounded border border-border-subtle bg-surface px-1.5 py-0.5 text-[10px] text-text-secondary">
+                          {STATUS_LABELS[dep.status]}
+                        </span>
+                        <button
+                          type="button"
+                          disabled={depBusy}
+                          onClick={() => void handleRemoveDependency(dep.id)}
+                          aria-label={`Quitar dependencia ${dep.itemKey}`}
+                          className="rounded p-0.5 text-text-secondary hover:text-red-500 cursor-pointer disabled:opacity-50"
+                        >
+                          <X className="h-3 w-3" />
+                        </button>
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              )}
+
+              {(item.blocks ?? []).length > 0 && (
+                <div className="space-y-1">
+                  <p className="text-[10px] font-medium uppercase tracking-wider text-text-secondary">
+                    Bloquea a
+                  </p>
+                  <div className="flex flex-wrap gap-1.5">
+                    {(item.blocks ?? []).map((dep) => (
+                      <span
+                        key={dep.id}
+                        className="inline-flex items-center gap-1 rounded border border-border-subtle bg-app px-2 py-0.5 text-[11px] text-text-primary"
+                      >
+                        <span className="font-mono text-[10px] text-text-secondary">{dep.itemKey}</span>
+                        <span className="max-w-[140px] truncate">{dep.title}</span>
+                      </span>
+                    ))}
+                  </div>
+                </div>
+              )}
+
+              <div className="flex gap-2">
+                <select
+                  value={selectedBlockerId}
+                  onChange={(e) => setSelectedBlockerId(e.target.value)}
+                  aria-label="Seleccionar tarea bloqueante"
+                  className="min-w-0 flex-1 rounded-md border border-border-subtle bg-app px-2.5 py-1.5 text-xs text-text-primary outline-none focus:border-accent cursor-pointer"
+                >
+                  <option value="">Añadir dependencia («bloqueada por»…)</option>
+                  {projectItems
+                    .filter(
+                      (candidate) =>
+                        candidate.id !== item.id &&
+                        !(item.blockedBy ?? []).some((b) => b.id === candidate.id)
+                    )
+                    .map((candidate) => (
+                      <option key={candidate.id} value={candidate.id}>
+                        {candidate.itemKey} · {candidate.title}
+                      </option>
+                    ))}
+                </select>
+                <button
+                  type="button"
+                  disabled={depBusy || !selectedBlockerId}
+                  onClick={() => void handleAddDependency()}
+                  className="inline-flex shrink-0 items-center gap-1 rounded-md border border-border-subtle bg-surface px-2.5 py-1.5 text-xs font-medium text-text-primary hover:border-accent hover:text-accent disabled:opacity-50 cursor-pointer"
+                >
+                  <Plus className="h-3.5 w-3.5" />
+                  Vincular
+                </button>
+              </div>
             </section>
 
             {/* Sección avanzada plegable (fechas y palabras clave) */}
@@ -1439,6 +1606,20 @@ export function TaskDetailDrawer({
                   </button>
                 </div>
               </form>
+            </section>
+
+            {/* Historial de actividad (AuditLog) */}
+            <section className="border-t border-border-subtle pt-4 space-y-3">
+              <h3 className="flex items-center gap-2 text-xs font-semibold uppercase tracking-wide text-text-primary">
+                <Activity className="h-4 w-4 text-text-secondary" />
+                Historial de actividad
+              </h3>
+              <ActivityTimeline
+                entries={itemActivity}
+                loading={loadingActivity}
+                showItemLink={false}
+                emptyText="Sin cambios registrados aún."
+              />
             </section>
           </div>
         )}

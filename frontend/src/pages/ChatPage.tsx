@@ -48,6 +48,10 @@ export function ChatPage() {
   const [newChMembers, setNewChMembers] = useState<string[]>([]);
   const [creatingCh, setCreatingCh] = useState(false);
 
+  const [unreadByScope, setUnreadByScope] = useState<Record<string, number>>({});
+  const [typingUsers, setTypingUsers] = useState<Record<string, { name: string; timer: number }>>({});
+  const lastTypingSentRef = useRef(0);
+
   const bottomRef = useRef<HTMLDivElement>(null);
   const loadReqIdRef = useRef(0);
 
@@ -112,9 +116,54 @@ export function ChatPage() {
     }
   }, [selectedTeam?.id]);
 
+  const refreshUnread = useCallback(async () => {
+    if (!selectedTeam?.id) {
+      setUnreadByScope({});
+      return;
+    }
+    try {
+      const res = await chatApi.getUnread(selectedTeam.id);
+      setUnreadByScope(res.byScope ?? {});
+    } catch {
+      // ignore silent refresh failure
+    }
+  }, [selectedTeam?.id]);
+
   useEffect(() => {
     void loadChannels();
-  }, [loadChannels]);
+    void refreshUnread();
+  }, [loadChannels, refreshUnread]);
+
+  const markActiveScopeRead = useCallback(async () => {
+    if (!selectedTeam?.id) return;
+    if (channelType === 'DM' && !peerId) return;
+    if (channelType === 'PROJECT' && !projectId) return;
+    if (channelType === 'CHANNEL' && !customChannelId) return;
+    const scopeKey =
+      channelType === 'TEAM'
+        ? 'TEAM'
+        : channelType === 'PROJECT'
+          ? `PROJECT:${projectId}`
+          : channelType === 'CHANNEL'
+            ? `CHANNEL:${customChannelId}`
+            : `DM:${peerId}`;
+    setUnreadByScope((prev) => {
+      if (!prev[scopeKey]) return prev;
+      const next = { ...prev };
+      delete next[scopeKey];
+      return next;
+    });
+    try {
+      await chatApi.markRead(selectedTeam.id, {
+        channelType,
+        peerId: channelType === 'DM' ? peerId ?? undefined : undefined,
+        projectId: channelType === 'PROJECT' ? projectId ?? undefined : undefined,
+        channelId: channelType === 'CHANNEL' ? customChannelId ?? undefined : undefined,
+      });
+    } catch {
+      // silent
+    }
+  }, [selectedTeam?.id, channelType, peerId, projectId, customChannelId]);
 
   const loadMessages = useCallback(async () => {
     const reqId = ++loadReqIdRef.current;
@@ -150,6 +199,7 @@ export function ChatPage() {
       if (reqId !== loadReqIdRef.current) return;
       setMessages(data);
       scrollToBottom();
+      void markActiveScopeRead();
     } catch (err) {
       if (reqId !== loadReqIdRef.current) return;
       setMessages([]);
@@ -159,7 +209,7 @@ export function ChatPage() {
         setLoading(false);
       }
     }
-  }, [selectedTeam?.id, channelType, peerId, projectId, customChannelId, showError]);
+  }, [selectedTeam?.id, channelType, peerId, projectId, customChannelId, showError, markActiveScopeRead]);
 
   useEffect(() => {
     void loadMessages();
@@ -183,9 +233,43 @@ export function ChatPage() {
             msg.channelType === 'DM' &&
             ((msg.senderId === user?.id && msg.recipientId === peerId) ||
               (msg.senderId === peerId && msg.recipientId === user?.id)));
-        if (!belongsHere) return;
+        if (!belongsHere) {
+          if (msg.senderId !== user?.id) {
+            void refreshUnread();
+          }
+          return;
+        }
         setMessages((prev) => (prev.some((m) => m.id === msg.id) ? prev : [...prev, msg]));
         scrollToBottom();
+        if (msg.senderId !== user?.id) {
+          void markActiveScopeRead();
+        }
+      },
+      onChatTyping: (evt) => {
+        if (!evt.userId || evt.userId === user?.id || !evt.userName) return;
+        const matches =
+          (channelType === 'TEAM' && evt.channelType === 'TEAM') ||
+          (channelType === 'PROJECT' && evt.channelType === 'PROJECT' && evt.projectId === projectId) ||
+          (channelType === 'CHANNEL' && evt.channelType === 'CHANNEL' && evt.channelId === customChannelId) ||
+          (channelType === 'DM' &&
+            evt.channelType === 'DM' &&
+            evt.userId === peerId &&
+            evt.recipientId === user?.id);
+        if (!matches) return;
+        const uid = evt.userId;
+        const uname = evt.userName;
+        setTypingUsers((prev) => {
+          const existing = prev[uid];
+          if (existing) window.clearTimeout(existing.timer);
+          const timer = window.setTimeout(() => {
+            setTypingUsers((cur) => {
+              const next = { ...cur };
+              delete next[uid];
+              return next;
+            });
+          }, 3500);
+          return { ...prev, [uid]: { name: uname, timer } };
+        });
       },
       onChatDeleted: (evt) => {
         if (!evt.messageId) return;
@@ -335,6 +419,11 @@ export function ChatPage() {
                 >
                   <Hash className="h-3.5 w-3.5 shrink-0" />
                   <span className="truncate">general</span>
+                  {(unreadByScope.TEAM ?? 0) > 0 && (
+                    <span className="ml-auto inline-flex h-4 min-w-[16px] items-center justify-center rounded-full bg-red-600 px-1 text-[10px] font-semibold text-white tabular-nums">
+                      {unreadByScope.TEAM}
+                    </span>
+                  )}
                 </button>
 
                 {customChannels.map((ch) => (
@@ -357,6 +446,11 @@ export function ChatPage() {
                         <Hash className="h-3.5 w-3.5 shrink-0" />
                       )}
                       <span className="truncate">{ch.name}</span>
+                      {(unreadByScope[`CHANNEL:${ch.id}`] ?? 0) > 0 && (
+                        <span className="ml-auto inline-flex h-4 min-w-[16px] items-center justify-center rounded-full bg-red-600 px-1 text-[10px] font-semibold text-white tabular-nums">
+                          {unreadByScope[`CHANNEL:${ch.id}`]}
+                        </span>
+                      )}
                     </button>
                     {canManageChannels && (
                       <button
@@ -395,7 +489,13 @@ export function ChatPage() {
                     >
                       <FolderKanban className="h-3.5 w-3.5 shrink-0 opacity-80" />
                       <span className="truncate">{proj.name}</span>
-                      <span className="ml-auto font-mono text-[9px] opacity-60">{proj.projectKey}</span>
+                      {(unreadByScope[`PROJECT:${proj.id}`] ?? 0) > 0 ? (
+                        <span className="ml-auto inline-flex h-4 min-w-[16px] items-center justify-center rounded-full bg-red-600 px-1 text-[10px] font-semibold text-white tabular-nums">
+                          {unreadByScope[`PROJECT:${proj.id}`]}
+                        </span>
+                      ) : (
+                        <span className="ml-auto font-mono text-[9px] opacity-60">{proj.projectKey}</span>
+                      )}
                     </button>
                   ))}
                 </div>
@@ -425,10 +525,15 @@ export function ChatPage() {
                       }`}
                     >
                       <Avatar name={m.name} src={m.avatarUrl} size="xs" />
-                      <div className="min-w-0">
+                      <div className="min-w-0 flex-1">
                         <p className="truncate text-xs font-medium">{m.name}</p>
                         <p className="text-[10px] text-text-secondary">{ROLE_LABELS[m.role]}</p>
                       </div>
+                      {(unreadByScope[`DM:${m.userId}`] ?? 0) > 0 && (
+                        <span className="ml-auto inline-flex h-4 min-w-[16px] items-center justify-center rounded-full bg-red-600 px-1 text-[10px] font-semibold text-white tabular-nums">
+                          {unreadByScope[`DM:${m.userId}`]}
+                        </span>
+                      )}
                     </button>
                   ))}
                 </div>
@@ -543,6 +648,14 @@ export function ChatPage() {
           </div>
 
           <form onSubmit={handleSend} className="relative border-t border-border-subtle p-3">
+            {Object.keys(typingUsers).length > 0 && (
+              <p className="mb-1.5 px-1 text-[11px] italic text-text-secondary">
+                {Object.values(typingUsers)
+                  .map((t) => t.name)
+                  .join(', ')}{' '}
+                {Object.keys(typingUsers).length === 1 ? 'está escribiendo…' : 'están escribiendo…'}
+              </p>
+            )}
             {mentionOpen && otherMembers.length > 0 && (
               <div className="ao-popover absolute bottom-16 left-4 z-20 w-60 rounded-lg border border-border-subtle bg-surface-elevated p-1.5">
                 <p className="px-2 py-1 text-[10px] font-semibold uppercase tracking-wider text-text-secondary">
@@ -580,7 +693,22 @@ export function ChatPage() {
               <textarea
                 rows={1}
                 value={draft}
-                onChange={(e) => setDraft(e.target.value)}
+                onChange={(e) => {
+                  const val = e.target.value;
+                  setDraft(val);
+                  const now = Date.now();
+                  if (val.trim() && selectedTeam?.id && now - lastTypingSentRef.current > 2500) {
+                    lastTypingSentRef.current = now;
+                    void chatApi
+                      .sendTyping(selectedTeam.id, {
+                        channelType,
+                        recipientId: channelType === 'DM' ? peerId ?? undefined : undefined,
+                        projectId: channelType === 'PROJECT' ? projectId ?? undefined : undefined,
+                        channelId: channelType === 'CHANNEL' ? customChannelId ?? undefined : undefined,
+                      })
+                      .catch(() => {});
+                  }
+                }}
                 onKeyDown={(e) => {
                   if (e.key === 'Enter' && !e.shiftKey) {
                     e.preventDefault();

@@ -1,9 +1,11 @@
 import { useEffect, useMemo, useState, type ComponentType } from 'react';
 import { Link } from 'react-router-dom';
 import {
+  Activity,
   AlertOctagon,
   BarChart3,
   Calendar,
+  Check,
   Clock,
   Eye,
   FolderPlus,
@@ -15,21 +17,25 @@ import {
   Loader2,
   MessageCircle,
   PlayCircle,
+  Send,
   Settings,
   UserPlus,
   Users,
 } from 'lucide-react';
-import { calendarApi, itemApi, sprintApi } from '../api/endpoints';
+import { calendarApi, itemApi, projectApi, sprintApi } from '../api/endpoints';
 import { useAuth } from '../context/AuthContext';
 import { useWorkspace } from '../context/WorkspaceContext';
+import { useToast } from '../components/ToastProvider';
+import { ActivityTimeline } from '../components/ActivityTimeline';
 import {
   formatLocalTime,
   getVisibleModules,
   isTodayLocal,
   METHODOLOGY_LABELS,
+  STATUS_LABELS,
   type AppModuleKey,
 } from '../utils/methodology';
-import type { BacklogItem, CalendarEntry, Sprint } from '../types/api';
+import type { ActivityLogEntry, BacklogItem, CalendarEntry, ItemStatus, Sprint } from '../types/api';
 
 const MODULE_ICONS: Record<AppModuleKey, ComponentType<{ className?: string }>> = {
   board: KanbanSquare,
@@ -45,16 +51,20 @@ const MODULE_ICONS: Record<AppModuleKey, ComponentType<{ className?: string }>> 
 export function HomePage() {
   const { user } = useAuth();
   const { teams, loadingTeams, selectedTeam, selectedProject, openModal } = useWorkspace();
+  const { showError, showSuccess } = useToast();
   const [items, setItems] = useState<BacklogItem[]>([]);
   const [sprints, setSprints] = useState<Sprint[]>([]);
   const [todayEvents, setTodayEvents] = useState<CalendarEntry[]>([]);
+  const [activity, setActivity] = useState<ActivityLogEntry[]>([]);
   const [loadingItems, setLoadingItems] = useState(false);
+  const [busyItemId, setBusyItemId] = useState<string | null>(null);
 
   useEffect(() => {
     if (!selectedProject?.id) {
       setItems([]);
       setSprints([]);
       setTodayEvents([]);
+      setActivity([]);
       return;
     }
     let active = true;
@@ -72,12 +82,14 @@ export function HomePage() {
         .getCalendar(selectedProject.id, dayStart.toISOString(), dayEnd.toISOString())
         .then((res) => res.items.filter((en) => en.kind === 'EVENT'))
         .catch(() => [] as CalendarEntry[]),
+      projectApi.listActivity(selectedProject.id, 10).catch(() => [] as ActivityLogEntry[]),
     ])
-      .then(([itemsData, sprintsData, eventsData]) => {
+      .then(([itemsData, sprintsData, eventsData, activityData]) => {
         if (!active) return;
         setItems(itemsData);
         setSprints(sprintsData);
         setTodayEvents(eventsData);
+        setActivity(activityData);
       })
       .finally(() => {
         if (active) setLoadingItems(false);
@@ -86,6 +98,27 @@ export function HomePage() {
       active = false;
     };
   }, [selectedProject?.id, selectedProject?.methodology]);
+
+  const handleQuickTransition = async (item: BacklogItem, targetStatus: ItemStatus) => {
+    if (!selectedProject) return;
+    setBusyItemId(item.id);
+    try {
+      const updated = await itemApi.transitionItem(item.id, {
+        targetStatus,
+        version: item.version,
+      });
+      setItems((prev) => prev.map((it) => (it.id === updated.id ? updated : it)));
+      showSuccess(`${updated.itemKey} movida a ${STATUS_LABELS[targetStatus]}.`);
+      projectApi
+        .listActivity(selectedProject.id, 10)
+        .then((act) => setActivity(act))
+        .catch(() => {});
+    } catch (err) {
+      showError(err, 'No se pudo actualizar el estado de la tarea.');
+    } finally {
+      setBusyItemId(null);
+    }
+  };
 
   const myInProgress = useMemo(
     () =>
@@ -318,18 +351,43 @@ export function HomePage() {
               {myInProgress.length === 0 ? (
                 <p className="text-xs text-text-secondary">No tienes tareas en progreso.</p>
               ) : (
-                myInProgress.slice(0, 3).map((item) => (
-                  <Link
-                    key={item.id}
-                    to={`/board?item=${item.id}`}
-                    className="flex items-center gap-2 rounded-md px-2 py-1.5 text-xs transition-colors hover:bg-app"
-                  >
-                    <span className="shrink-0 font-mono text-[11px] text-text-secondary">
-                      {item.itemKey}
-                    </span>
-                    <span className="truncate font-medium text-text-primary">{item.title}</span>
-                  </Link>
-                ))
+                myInProgress.slice(0, 3).map((item) => {
+                  const useReview =
+                    selectedProject.methodology !== 'SIMPLE' || Boolean(selectedProject.simpleUseInReview);
+                  const quickTarget: ItemStatus = useReview ? 'IN_REVIEW' : 'DONE';
+                  return (
+                    <div
+                      key={item.id}
+                      className="flex items-center justify-between gap-2 rounded-md px-2 py-1.5 text-xs transition-colors hover:bg-app"
+                    >
+                      <Link
+                        to={`/board?item=${item.id}`}
+                        className="flex min-w-0 flex-1 items-center gap-2"
+                      >
+                        <span className="shrink-0 font-mono text-[11px] text-text-secondary">
+                          {item.itemKey}
+                        </span>
+                        <span className="truncate font-medium text-text-primary">{item.title}</span>
+                      </Link>
+                      <button
+                        type="button"
+                        disabled={busyItemId === item.id}
+                        onClick={() => void handleQuickTransition(item, quickTarget)}
+                        title={useReview ? 'Enviar a revisión' : 'Marcar hecha'}
+                        className="inline-flex shrink-0 items-center gap-1 rounded border border-border-subtle bg-surface px-1.5 py-0.5 text-[10px] font-medium text-text-secondary hover:border-accent hover:text-accent disabled:opacity-50 cursor-pointer"
+                      >
+                        {busyItemId === item.id ? (
+                          <Loader2 className="h-2.5 w-2.5 animate-spin" />
+                        ) : useReview ? (
+                          <Send className="h-2.5 w-2.5" />
+                        ) : (
+                          <Check className="h-2.5 w-2.5" />
+                        )}
+                        {useReview ? 'Revisión' : 'Hecha'}
+                      </button>
+                    </div>
+                  );
+                })
               )}
               {myInProgress.length > 3 && (
                 <Link to="/board" className="mt-1 inline-block px-2 text-[11px] font-medium text-accent hover:underline">
@@ -386,16 +444,34 @@ export function HomePage() {
                 <p className="text-xs text-text-secondary">No hay tareas en revisión.</p>
               ) : (
                 pendingReviews.slice(0, 3).map((item) => (
-                  <Link
+                  <div
                     key={item.id}
-                    to={`/board?item=${item.id}`}
-                    className="flex items-center gap-2 rounded-md px-2 py-1.5 text-xs transition-colors hover:bg-app"
+                    className="flex items-center justify-between gap-2 rounded-md px-2 py-1.5 text-xs transition-colors hover:bg-app"
                   >
-                    <span className="shrink-0 font-mono text-[11px] text-text-secondary">
-                      {item.itemKey}
-                    </span>
-                    <span className="truncate font-medium text-text-primary">{item.title}</span>
-                  </Link>
+                    <Link
+                      to={`/board?item=${item.id}`}
+                      className="flex min-w-0 flex-1 items-center gap-2"
+                    >
+                      <span className="shrink-0 font-mono text-[11px] text-text-secondary">
+                        {item.itemKey}
+                      </span>
+                      <span className="truncate font-medium text-text-primary">{item.title}</span>
+                    </Link>
+                    <button
+                      type="button"
+                      disabled={busyItemId === item.id}
+                      onClick={() => void handleQuickTransition(item, 'DONE')}
+                      title="Aprobar y marcar hecha"
+                      className="inline-flex shrink-0 items-center gap-1 rounded border border-accent/40 bg-accent/10 px-1.5 py-0.5 text-[10px] font-medium text-accent hover:bg-accent/20 disabled:opacity-50 cursor-pointer"
+                    >
+                      {busyItemId === item.id ? (
+                        <Loader2 className="h-2.5 w-2.5 animate-spin" />
+                      ) : (
+                        <Check className="h-2.5 w-2.5" />
+                      )}
+                      Aprobar
+                    </button>
+                  </div>
                 ))
               )}
               {pendingReviews.length > 3 && (
@@ -450,6 +526,21 @@ export function HomePage() {
             );
           })}
         </div>
+      </section>
+
+      {/* Actividad reciente del proyecto */}
+      <section aria-labelledby="actividad-heading" className="rounded-lg border border-border-subtle bg-surface p-5 space-y-3">
+        <div className="flex items-center gap-2">
+          <Activity className="h-4 w-4 text-accent" />
+          <h2 id="actividad-heading" className="text-sm font-semibold tracking-tight text-text-primary">
+            Actividad reciente
+          </h2>
+        </div>
+        <ActivityTimeline
+          entries={activity}
+          loading={loadingItems}
+          emptyText="Aún no hay movimientos registrados en este proyecto."
+        />
       </section>
     </div>
   );

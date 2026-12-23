@@ -591,6 +591,14 @@ export function BacklogPage() {
                           aria-label="Bloqueada"
                         />
                       )}
+                      {(item.openBlockerCount ?? 0) > 0 && (
+                        <span
+                          title={`Bloqueada por ${item.openBlockerCount} tarea(s) pendiente(s)`}
+                          className="ao-badge-warn shrink-0 rounded border px-1 py-0.5 text-[10px] font-medium tabular-nums"
+                        >
+                          Dep. ({item.openBlockerCount})
+                        </span>
+                      )}
                     </button>
                   </td>
                   <td className="px-3 py-2">

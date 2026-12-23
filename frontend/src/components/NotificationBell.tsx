@@ -16,6 +16,7 @@ const NOTIF_TYPE_LABELS: Record<NotificationType, string> = {
   INVITATION: 'Invitación',
   MENTIONED: 'Mención',
   DIRECT_MESSAGE: 'Privado',
+  DEPENDENCY_UNBLOCKED: 'Desbloqueo',
 };
 
 function normalizeTargetUrl(url: string | null): string | null {

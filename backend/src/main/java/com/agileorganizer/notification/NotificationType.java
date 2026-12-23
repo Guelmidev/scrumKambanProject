@@ -6,5 +6,6 @@ public enum NotificationType {
     CHANGES_REQUESTED,
     INVITATION,
     MENTIONED,
-    DIRECT_MESSAGE
+    DIRECT_MESSAGE,
+    DEPENDENCY_UNBLOCKED
 }

@@ -110,4 +110,19 @@ public class ItemController {
         itemService.deleteComment(commentId, principal.id());
         return ResponseEntity.noContent().build();
     }
+
+    @PostMapping("/api/items/{id}/dependencies")
+    public ResponseEntity<BacklogItemResponse> addDependency(@PathVariable UUID id,
+                                                             @AuthenticationPrincipal AuthenticatedUser principal,
+                                                             @Valid @RequestBody AddDependencyRequest request) {
+        return ResponseEntity.status(HttpStatus.CREATED)
+                .body(itemService.addDependency(id, request.dependsOnItemId(), principal.id()));
+    }
+
+    @DeleteMapping("/api/items/{id}/dependencies/{dependsOnId}")
+    public BacklogItemResponse removeDependency(@PathVariable UUID id,
+                                                @PathVariable UUID dependsOnId,
+                                                @AuthenticationPrincipal AuthenticatedUser principal) {
+        return itemService.removeDependency(id, dependsOnId, principal.id());
+    }
 }

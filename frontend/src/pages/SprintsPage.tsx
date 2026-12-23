@@ -7,13 +7,14 @@ import {
   ClipboardCopy,
   IterationCcw,
   Loader2,
+  MessageCircle,
   Play,
   Plus,
   Square,
   X,
 } from 'lucide-react';
 import { ApiError } from '../api/client';
-import { itemApi, sprintApi } from '../api/endpoints';
+import { chatApi, itemApi, sprintApi } from '../api/endpoints';
 import { useWorkspace } from '../context/WorkspaceContext';
 import { useToast } from '../components/ToastProvider';
 import {
@@ -73,7 +74,9 @@ export function SprintsPage() {
   const [closingSprint, setClosingSprint] = useState<Sprint | null>(null);
   const [carryOverTarget, setCarryOverTarget] = useState<CarryOverTarget>('BACKLOG');
   const [nextSprintId, setNextSprintId] = useState('');
+  const [publishSummaryOnClose, setPublishSummaryOnClose] = useState(true);
   const [closingBusy, setClosingBusy] = useState(false);
+  const [publishingSprintId, setPublishingSprintId] = useState<string | null>(null);
 
   // Retro board
   const [retroSprintId, setRetroSprintId] = useState<string>('');
@@ -216,6 +219,62 @@ export function SprintsPage() {
     setActionError(null);
   };
 
+  const buildSprintSummaryMarkdown = (sprint: Sprint) => {
+    const sprintItems = itemsBySprint.get(sprint.id) ?? [];
+    const done = sprintItems.filter((i) => i.status === 'DONE');
+    const inProgress = sprintItems.filter((i) => i.status === 'IN_PROGRESS' || i.status === 'IN_REVIEW');
+    const pending = sprintItems.filter((i) => i.status !== 'DONE');
+    const blocked = sprintItems.filter((i) => i.isBlocked);
+    const totalPts = sprintItems.reduce((acc, i) => acc + (i.storyPoints ?? 0), 0);
+    const donePts = done.reduce((acc, i) => acc + (i.storyPoints ?? 0), 0);
+    const retroForSprint = sprint.id === retroSprintId ? retroNotes : [];
+
+    return [
+      `## Acta de ${sprint.name} (${SPRINT_STATUS_LABELS[sprint.status]})`,
+      sprint.goal ? `**Objetivo:** ${sprint.goal}` : '',
+      `**Velocidad:** ${donePts} / ${totalPts} pts · **Completadas:** ${done.length} · **Pendientes:** ${pending.length}`,
+      '',
+      `### Completadas (${done.length})`,
+      ...(done.length > 0
+        ? done.map((i) => `- **${i.itemKey}** ${i.title}${i.latestCommitUrl ? ` — [Ver código](${i.latestCommitUrl})` : ''}`)
+        : ['- Ninguna']),
+      '',
+      `### En curso / Pendientes (${inProgress.length})`,
+      ...(inProgress.length > 0
+        ? inProgress.map((i) => `- **${i.itemKey}** ${i.title} (${STATUS_LABELS[i.status]})`)
+        : ['- Ninguna']),
+      ...(blocked.length > 0
+        ? ['', `### Bloqueadas (${blocked.length})`, ...blocked.map((i) => `- **${i.itemKey}** ${i.title}: ${i.blockReason || 'Sin motivo'}`)]
+        : []),
+      ...(retroForSprint.length > 0
+        ? [
+            '',
+            `### Retrospectiva (${retroForSprint.length} notas)`,
+            ...retroForSprint.slice(0, 6).map((n) => `- [${RETRO_CATEGORY_LABELS[n.category]}] ${n.content}`),
+          ]
+        : []),
+    ]
+      .filter((l, idx, arr) => !(l === '' && arr[idx - 1] === ''))
+      .join('\n');
+  };
+
+  const handlePublishSprintSummary = async (sprint: Sprint) => {
+    if (!selectedTeam?.id || !selectedProject?.id) return;
+    setPublishingSprintId(sprint.id);
+    try {
+      await chatApi.sendMessage(selectedTeam.id, {
+        channelType: 'PROJECT',
+        projectId: selectedProject.id,
+        content: buildSprintSummaryMarkdown(sprint),
+      });
+      showSuccess(`Acta de «${sprint.name}» publicada en #${selectedProject.name}.`);
+    } catch (err) {
+      showError(err, 'No se pudo publicar el acta en el canal del proyecto.');
+    } finally {
+      setPublishingSprintId(null);
+    }
+  };
+
   const handleCloseSprint = async (e: FormEvent) => {
     e.preventDefault();
     if (!closingSprint) return;
@@ -229,11 +288,25 @@ export function SprintsPage() {
     setClosingBusy(true);
     setActionError(null);
     try {
+      const summaryMd = buildSprintSummaryMarkdown({ ...closingSprint, status: 'CLOSED' });
       await sprintApi.closeSprint(closingSprint.id, {
         carryOverTarget,
         nextSprintId: carryOverTarget === 'SPRINT' ? nextSprintId : undefined,
       });
-      showSuccess(`Sprint «${closingSprint.name}» cerrado correctamente.`);
+      if (publishSummaryOnClose && selectedTeam?.id && selectedProject?.id) {
+        await chatApi
+          .sendMessage(selectedTeam.id, {
+            channelType: 'PROJECT',
+            projectId: selectedProject.id,
+            content: summaryMd,
+          })
+          .catch(() => {});
+      }
+      showSuccess(
+        publishSummaryOnClose
+          ? `Sprint «${closingSprint.name}» cerrado y acta publicada en el chat del proyecto.`
+          : `Sprint «${closingSprint.name}» cerrado correctamente.`
+      );
       setClosingSprint(null);
       await loadData();
     } catch (err) {
@@ -278,29 +351,7 @@ export function SprintsPage() {
   };
 
   const handleCopySprintSummary = async (sprint: Sprint) => {
-    const sprintItems = itemsBySprint.get(sprint.id) ?? [];
-    const done = sprintItems.filter((i) => i.status === 'DONE');
-    const inProgress = sprintItems.filter((i) => i.status === 'IN_PROGRESS' || i.status === 'IN_REVIEW');
-    const blocked = sprintItems.filter((i) => i.isBlocked);
-    const lines = [
-      `## ${sprint.name} (${SPRINT_STATUS_LABELS[sprint.status]})`,
-      sprint.goal ? `Objetivo: ${sprint.goal}` : '',
-      '',
-      `### Completadas (${done.length})`,
-      ...(done.length > 0
-        ? done.map((i) => `- **${i.itemKey}** ${i.title}${i.latestCommitUrl ? ` — [Ver código](${i.latestCommitUrl})` : ''}`)
-        : ['- Ninguna']),
-      '',
-      `### En curso / Revisión (${inProgress.length})`,
-      ...(inProgress.length > 0
-        ? inProgress.map((i) => `- **${i.itemKey}** ${i.title} (${STATUS_LABELS[i.status]})`)
-        : ['- Ninguna']),
-      ...(blocked.length > 0
-        ? ['', `### Bloqueadas (${blocked.length})`, ...blocked.map((i) => `- **${i.itemKey}** ${i.title}: ${i.blockReason || 'Sin motivo'}`)]
-        : []),
-    ]
-      .filter((l, idx, arr) => !(l === '' && arr[idx - 1] === ''))
-      .join('\n');
+    const lines = buildSprintSummaryMarkdown(sprint);
 
     try {
       await navigator.clipboard.writeText(lines);
@@ -501,6 +552,21 @@ export function SprintsPage() {
                     >
                       <ClipboardCopy className="h-3.5 w-3.5" />
                       Copiar resumen
+                    </button>
+
+                    <button
+                      type="button"
+                      disabled={publishingSprintId === sprint.id}
+                      onClick={() => void handlePublishSprintSummary(sprint)}
+                      title="Publicar acta en el canal de chat del proyecto"
+                      className="inline-flex items-center gap-1 rounded-md border border-border-subtle bg-app px-2.5 py-1.5 text-xs font-medium text-text-secondary hover:border-accent hover:text-accent disabled:opacity-50 cursor-pointer"
+                    >
+                      {publishingSprintId === sprint.id ? (
+                        <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                      ) : (
+                        <MessageCircle className="h-3.5 w-3.5" />
+                      )}
+                      Publicar acta
                     </button>
 
                     {canManage && sprint.status === 'PLANNED' && (
@@ -932,6 +998,16 @@ export function SprintsPage() {
                   </div>
                 </label>
               </fieldset>
+
+              <label className="flex cursor-pointer items-center gap-2 rounded-md border border-border-subtle bg-app/60 px-3 py-2 text-xs text-text-primary">
+                <input
+                  type="checkbox"
+                  checked={publishSummaryOnClose}
+                  onChange={(e) => setPublishSummaryOnClose(e.target.checked)}
+                  className="h-3.5 w-3.5 accent-accent"
+                />
+                Publicar acta automáticamente en el chat de #{selectedProject.name}
+              </label>
 
               <p className="text-[11px] text-text-secondary">
                 Una vez cerrado, el sprint quedará como histórico inmutable.

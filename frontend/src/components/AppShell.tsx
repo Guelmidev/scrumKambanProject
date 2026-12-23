@@ -25,6 +25,8 @@ import {
 import { useAuth } from '../context/AuthContext';
 import { useWorkspace } from '../context/WorkspaceContext';
 import { useTheme } from '../hooks/useTheme';
+import { useRealtime } from '../hooks/useRealtime';
+import { chatApi } from '../api/endpoints';
 import { useToast } from './ToastProvider';
 import { CreateTeamProjectModal } from './CreateTeamProjectModal';
 import { NotificationBell } from './NotificationBell';
@@ -73,6 +75,41 @@ export function AppShell() {
   const [mobileSearchOpen, setMobileSearchOpen] = useState(false);
   const [githubInput, setGithubInput] = useState(user?.githubUsername ?? '');
   const [savingGithub, setSavingGithub] = useState(false);
+  const [chatUnread, setChatUnread] = useState(0);
+
+  useEffect(() => {
+    if (!selectedTeam?.id) {
+      setChatUnread(0);
+      return;
+    }
+    let active = true;
+    chatApi
+      .getUnread(selectedTeam.id)
+      .then((res) => {
+        if (active) setChatUnread(res.totalUnread);
+      })
+      .catch(() => {});
+    return () => {
+      active = false;
+    };
+  }, [selectedTeam?.id, location.pathname]);
+
+  useRealtime({
+    enabled: Boolean(selectedTeam?.id),
+    teamId: selectedTeam?.id ?? null,
+    handlers: {
+      onChatMessage: (raw) => {
+        const msg = raw as { senderId?: string };
+        if (msg?.senderId === user?.id) return;
+        if (location.pathname !== '/chat' && selectedTeam?.id) {
+          chatApi
+            .getUnread(selectedTeam.id)
+            .then((res) => setChatUnread(res.totalUnread))
+            .catch(() => {});
+        }
+      },
+    },
+  });
 
   const visibleModules = selectedProject ? getVisibleModules(selectedProject.methodology) : [];
   const projectScopedRoutes = ['/board', '/calendar', '/backlog', '/sprints', '/metrics', '/settings'];
@@ -293,6 +330,11 @@ export function AppShell() {
             >
               <MessageCircle className="h-3.5 w-3.5" />
               Chat
+              {chatUnread > 0 && (
+                <span className="ml-0.5 inline-flex h-4 min-w-[16px] items-center justify-center rounded-full bg-red-600 px-1 text-[10px] font-semibold leading-none text-white tabular-nums">
+                  {chatUnread > 99 ? '99+' : chatUnread}
+                </span>
+              )}
             </NavLink>
           </div>
         )}
@@ -492,6 +534,11 @@ export function AppShell() {
           >
             <MessageCircle className="h-3.5 w-3.5" />
             Chat
+            {chatUnread > 0 && (
+              <span className="ml-0.5 inline-flex h-4 min-w-[16px] items-center justify-center rounded-full bg-red-600 px-1 text-[10px] font-semibold leading-none text-white tabular-nums">
+                {chatUnread > 99 ? '99+' : chatUnread}
+              </span>
+            )}
           </NavLink>
         </nav>
       )}

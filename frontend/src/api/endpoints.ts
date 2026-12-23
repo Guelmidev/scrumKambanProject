@@ -1,6 +1,7 @@
 import { apiRequest, parseApiError } from './client';
 import type {
   AcceptInvitationRequest,
+  ActivityLogEntry,
   Attachment,
   BacklogItem,
   CalendarEvent,
@@ -8,6 +9,7 @@ import type {
   ChatChannel,
   ChatChannelType,
   ChatMessage,
+  ChatUnreadSummary,
   ChecklistItem,
   CloseSprintRequest,
   CreateCalendarEventRequest,
@@ -240,6 +242,11 @@ export const projectApi = {
       method: 'DELETE',
     });
   },
+  listActivity(projectId: string, limit = 20) {
+    return apiRequest<ActivityLogEntry[]>(`/api/projects/${projectId}/activity?limit=${limit}`, {
+      method: 'GET',
+    });
+  },
 };
 
 export const itemApi = {
@@ -339,6 +346,22 @@ export const itemApi = {
     return apiRequest<BacklogItem>(`/api/items/${id}/cover`, {
       method: 'PATCH',
       body: JSON.stringify({ attachmentId }),
+    });
+  },
+  addDependency(id: string, dependsOnItemId: string) {
+    return apiRequest<BacklogItem>(`/api/items/${id}/dependencies`, {
+      method: 'POST',
+      body: JSON.stringify({ dependsOnItemId }),
+    });
+  },
+  removeDependency(id: string, dependsOnItemId: string) {
+    return apiRequest<BacklogItem>(`/api/items/${id}/dependencies/${dependsOnItemId}`, {
+      method: 'DELETE',
+    });
+  },
+  listItemActivity(id: string, limit = 25) {
+    return apiRequest<ActivityLogEntry[]>(`/api/items/${id}/activity?limit=${limit}`, {
+      method: 'GET',
     });
   },
 };
@@ -465,6 +488,29 @@ export const chatApi = {
   deleteMessage(messageId: string) {
     return apiRequest<void>(`/api/chat/messages/${messageId}`, {
       method: 'DELETE',
+    });
+  },
+  getUnread(teamId: string) {
+    return apiRequest<ChatUnreadSummary>(`/api/teams/${teamId}/chat/unread`, {
+      method: 'GET',
+    });
+  },
+  markRead(
+    teamId: string,
+    payload: { channelType: ChatChannelType; peerId?: string; projectId?: string; channelId?: string }
+  ) {
+    return apiRequest<void>(`/api/teams/${teamId}/chat/read`, {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    });
+  },
+  sendTyping(
+    teamId: string,
+    payload: { channelType: ChatChannelType; recipientId?: string; projectId?: string; channelId?: string }
+  ) {
+    return apiRequest<void>(`/api/teams/${teamId}/chat/typing`, {
+      method: 'POST',
+      body: JSON.stringify(payload),
     });
   },
 };

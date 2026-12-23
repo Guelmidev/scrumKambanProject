@@ -6,6 +6,7 @@ import {
   Clock,
   ExternalLink,
   GitCommitHorizontal,
+  Link2,
   Paperclip,
   X,
 } from 'lucide-react';
@@ -187,6 +188,15 @@ export function KanbanCard({
                     {item.storyPoints}p
                   </span>
                 )}
+                {(item.openBlockerCount ?? 0) > 0 && (
+                  <span
+                    title={`Bloqueada por ${item.openBlockerCount} tarea(s) sin terminar`}
+                    className="ao-badge-warn inline-flex items-center gap-0.5 rounded border px-1 py-0.5 text-[10px] font-medium tabular-nums"
+                  >
+                    <Link2 className="h-2.5 w-2.5" />
+                    {item.openBlockerCount}
+                  </span>
+                )}
               </div>
               {item.assigneeName ? (
                 <Avatar name={item.assigneeName} size="xs" />
@@ -314,6 +324,15 @@ export function KanbanCard({
                   >
                     <Paperclip className="h-3 w-3" />
                     {item.attachmentCount}
+                  </span>
+                )}
+                {(item.openBlockerCount ?? 0) > 0 && (
+                  <span
+                    title={`Bloqueada por ${item.openBlockerCount} tarea(s) sin terminar`}
+                    className="ao-badge-warn inline-flex items-center gap-0.5 rounded border px-1 py-0.5 text-[10px] font-medium tabular-nums"
+                  >
+                    <Link2 className="h-2.5 w-2.5" />
+                    Bloq. ({item.openBlockerCount})
                   </span>
                 )}
               </div>

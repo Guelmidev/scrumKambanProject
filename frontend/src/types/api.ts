@@ -19,7 +19,8 @@ export type NotificationType =
   | 'CHANGES_REQUESTED'
   | 'INVITATION'
   | 'MENTIONED'
-  | 'DIRECT_MESSAGE';
+  | 'DIRECT_MESSAGE'
+  | 'DEPENDENCY_UNBLOCKED';
 export type CommitLinkStatus = 'LINKED' | 'SUGGESTED' | 'IGNORED';
 export type ChatChannelType = 'TEAM' | 'PROJECT' | 'CHANNEL' | 'DM';
 
@@ -63,6 +64,42 @@ export interface SendChatMessageRequest {
   projectId?: string;
   channelId?: string;
   content: string;
+}
+
+export interface ChatUnreadSummary {
+  totalUnread: number;
+  byScope: Record<string, number>;
+}
+
+export interface ChatTypingEvent {
+  userId: string;
+  userName: string;
+  channelType: ChatChannelType;
+  projectId?: string;
+  channelId?: string;
+  recipientId?: string;
+}
+
+export interface ItemDependencySummary {
+  id: string;
+  itemKey: string;
+  title: string;
+  status: ItemStatus;
+}
+
+export interface ActivityLogEntry {
+  id: string;
+  projectId: string;
+  itemId: string | null;
+  itemKey: string | null;
+  itemTitle: string | null;
+  actorId: string | null;
+  actorName: string;
+  actorAvatarUrl: string | null;
+  field: string;
+  oldValue: string | null;
+  newValue: string | null;
+  createdAt: string;
 }
 
 export interface GitHubCommitLink {
@@ -298,6 +335,9 @@ export interface BacklogItem {
   coverUrl: string | null;
   attachmentCount: number;
   attachments: Attachment[];
+  blockedBy?: ItemDependencySummary[];
+  blocks?: ItemDependencySummary[];
+  openBlockerCount?: number;
 }
 
 export interface CreateItemRequest {

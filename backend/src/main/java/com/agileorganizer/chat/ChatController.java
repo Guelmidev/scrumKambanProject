@@ -2,7 +2,10 @@ package com.agileorganizer.chat;
 
 import com.agileorganizer.chat.dto.ChatChannelResponse;
 import com.agileorganizer.chat.dto.ChatMessageResponse;
+import com.agileorganizer.chat.dto.ChatTypingRequest;
+import com.agileorganizer.chat.dto.ChatUnreadSummaryResponse;
 import com.agileorganizer.chat.dto.CreateChatChannelRequest;
+import com.agileorganizer.chat.dto.MarkChatReadRequest;
 import com.agileorganizer.chat.dto.SendChatMessageRequest;
 import com.agileorganizer.security.AuthenticatedUser;
 import jakarta.validation.Valid;
@@ -73,6 +76,31 @@ public class ChatController {
             @PathVariable UUID messageId,
             @AuthenticationPrincipal AuthenticatedUser principal) {
         chatService.deleteMessage(messageId, principal.id());
+        return ResponseEntity.noContent().build();
+    }
+
+    @GetMapping("/api/teams/{teamId}/chat/unread")
+    public ChatUnreadSummaryResponse getUnread(
+            @PathVariable UUID teamId,
+            @AuthenticationPrincipal AuthenticatedUser principal) {
+        return chatService.getUnreadCounts(teamId, principal.id());
+    }
+
+    @PostMapping("/api/teams/{teamId}/chat/read")
+    public ResponseEntity<Void> markRead(
+            @PathVariable UUID teamId,
+            @Valid @RequestBody MarkChatReadRequest request,
+            @AuthenticationPrincipal AuthenticatedUser principal) {
+        chatService.markRead(teamId, principal.id(), request);
+        return ResponseEntity.noContent().build();
+    }
+
+    @PostMapping("/api/teams/{teamId}/chat/typing")
+    public ResponseEntity<Void> sendTyping(
+            @PathVariable UUID teamId,
+            @Valid @RequestBody ChatTypingRequest request,
+            @AuthenticationPrincipal AuthenticatedUser principal) {
+        chatService.sendTyping(teamId, principal.id(), request);
         return ResponseEntity.noContent().build();
     }
 }
