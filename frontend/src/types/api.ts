@@ -13,8 +13,35 @@ export type CarryOverTarget = 'BACKLOG' | 'SPRINT';
 export type RetroCategory = 'WENT_WELL' | 'TO_IMPROVE' | 'ACTION_ITEM';
 export type CalendarEventType = 'DAILY' | 'PLANNING' | 'REVIEW' | 'RETRO' | 'CUSTOM';
 export type RecurrenceRule = 'NONE' | 'DAILY' | 'WEEKDAYS' | 'WEEKLY';
-export type NotificationType = 'ASSIGNED' | 'REVIEW_REQUESTED' | 'CHANGES_REQUESTED' | 'INVITATION';
+export type NotificationType =
+  | 'ASSIGNED'
+  | 'REVIEW_REQUESTED'
+  | 'CHANGES_REQUESTED'
+  | 'INVITATION'
+  | 'MENTIONED'
+  | 'DIRECT_MESSAGE';
 export type CommitLinkStatus = 'LINKED' | 'SUGGESTED' | 'IGNORED';
+export type ChatChannelType = 'TEAM' | 'DM';
+
+export interface ChatMessage {
+  id: string;
+  teamId: string;
+  channelType: ChatChannelType;
+  senderId: string;
+  senderName: string;
+  senderAvatarUrl: string | null;
+  recipientId: string | null;
+  recipientName: string | null;
+  content: string;
+  createdAt: string;
+  updatedAt: string | null;
+}
+
+export interface SendChatMessageRequest {
+  channelType: ChatChannelType;
+  recipientId?: string;
+  content: string;
+}
 
 export interface GitHubCommitLink {
   id: string;
@@ -178,6 +205,7 @@ export interface Project {
   approvalMode: ApprovalMode;
   githubRepoUrl: string | null;
   githubWebhookConfigured: boolean;
+  chatWebhookUrl: string | null;
   logoUrl: string | null;
   bannerUrl: string | null;
   myRole: TeamRole;
@@ -208,6 +236,7 @@ export interface TaskComment {
   authorAvatarUrl: string | null;
   content: string;
   createdAt: string;
+  updatedAt: string | null;
 }
 
 export interface BacklogItem {
@@ -331,6 +360,7 @@ export interface UpdateProjectSettingsRequest {
   approvalMode?: ApprovalMode;
   githubRepoUrl?: string;
   githubWebhookSecret?: string;
+  chatWebhookUrl?: string;
 }
 
 export interface ImportItemsResponse {

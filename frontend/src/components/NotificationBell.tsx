@@ -2,7 +2,9 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { Bell, Check, CheckCheck, KeyRound, Loader2 } from 'lucide-react';
 import { notificationApi } from '../api/endpoints';
+import { useAuth } from '../context/AuthContext';
 import { useWorkspace } from '../context/WorkspaceContext';
+import { useRealtime } from '../hooks/useRealtime';
 import { useToast } from './ToastProvider';
 import { formatLocalDateTime } from '../utils/methodology';
 import type { NotificationItem, NotificationType } from '../types/api';
@@ -12,6 +14,8 @@ const NOTIF_TYPE_LABELS: Record<NotificationType, string> = {
   REVIEW_REQUESTED: 'Revisión',
   CHANGES_REQUESTED: 'Cambios',
   INVITATION: 'Invitación',
+  MENTIONED: 'Mención',
+  DIRECT_MESSAGE: 'Privado',
 };
 
 function normalizeTargetUrl(url: string | null): string | null {
@@ -22,6 +26,7 @@ function normalizeTargetUrl(url: string | null): string | null {
 
 export function NotificationBell() {
   const navigate = useNavigate();
+  const { user } = useAuth();
   const { openModal } = useWorkspace();
   const { showError } = useToast();
 
@@ -47,9 +52,20 @@ export function NotificationBell() {
     void loadNotifications(true);
     const timer = window.setInterval(() => {
       void loadNotifications(true);
-    }, 30000);
+    }, 60000);
     return () => window.clearInterval(timer);
   }, [loadNotifications]);
+
+  useRealtime({
+    enabled: Boolean(user?.id),
+    handlers: {
+      onNotification: (raw) => {
+        const incoming = raw as NotificationItem;
+        if (!incoming || !incoming.id) return;
+        setItems((prev) => (prev.some((n) => n.id === incoming.id) ? prev : [incoming, ...prev]));
+      },
+    },
+  });
 
   useEffect(() => {
     if (open) {

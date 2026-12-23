@@ -113,6 +113,7 @@ export type AppModuleKey =
   | 'backlog'
   | 'sprints'
   | 'metrics'
+  | 'chat'
   | 'team'
   | 'settings';
 
@@ -158,6 +159,13 @@ const ALL_MODULES: AppModuleDef[] = [
     label: 'Métricas',
     description: 'Burndown, velocidad y flujo',
     path: '/metrics',
+    phase: 2,
+  },
+  {
+    key: 'chat',
+    label: 'Chat',
+    description: 'Canal del equipo y mensajes privados',
+    path: '/chat',
     phase: 2,
   },
   {

@@ -12,7 +12,8 @@ public record CommentResponse(
         String authorName,
         String authorAvatarUrl,
         String content,
-        Instant createdAt
+        Instant createdAt,
+        Instant updatedAt
 ) {
     public static CommentResponse from(TaskComment comment) {
         return new CommentResponse(
@@ -22,7 +23,8 @@ public record CommentResponse(
                 comment.getAuthor().getName(),
                 comment.getAuthor().getAvatarUrl(),
                 comment.getContent(),
-                comment.getCreatedAt()
+                comment.getCreatedAt(),
+                comment.getUpdatedAt()
         );
     }
 }

@@ -1,6 +1,7 @@
 package com.agileorganizer.github;
 
 import com.agileorganizer.audit.AuditLogService;
+import com.agileorganizer.chat.ExternalChatWebhookService;
 import com.agileorganizer.exception.BusinessException;
 import com.agileorganizer.github.dto.GitHubCommitLinkResponse;
 import com.agileorganizer.github.dto.GitHubDryRunRequest;
@@ -16,6 +17,7 @@ import com.agileorganizer.project.ApprovalMode;
 import com.agileorganizer.project.Methodology;
 import com.agileorganizer.project.Project;
 import com.agileorganizer.project.ProjectRepository;
+import com.agileorganizer.realtime.RealtimeHub;
 import com.agileorganizer.security.TeamAccessGuard;
 import com.agileorganizer.team.TeamMember;
 import com.agileorganizer.team.TeamMemberRepository;
@@ -51,6 +53,8 @@ public class GitHubWebhookService {
     private final NotificationService notificationService;
     private final TeamAccessGuard teamAccessGuard;
     private final ItemService itemService;
+    private final RealtimeHub realtimeHub;
+    private final ExternalChatWebhookService externalChatWebhookService;
     private final ObjectMapper objectMapper;
 
     public GitHubWebhookService(ProjectRepository projectRepository,
@@ -63,6 +67,8 @@ public class GitHubWebhookService {
                                 NotificationService notificationService,
                                 TeamAccessGuard teamAccessGuard,
                                 ItemService itemService,
+                                RealtimeHub realtimeHub,
+                                ExternalChatWebhookService externalChatWebhookService,
                                 ObjectMapper objectMapper) {
         this.projectRepository = projectRepository;
         this.teamMemberRepository = teamMemberRepository;
@@ -74,6 +80,8 @@ public class GitHubWebhookService {
         this.notificationService = notificationService;
         this.teamAccessGuard = teamAccessGuard;
         this.itemService = itemService;
+        this.realtimeHub = realtimeHub;
+        this.externalChatWebhookService = externalChatWebhookService;
         this.objectMapper = objectMapper;
     }
 
@@ -218,6 +226,14 @@ public class GitHubWebhookService {
             wipBlocked = outcome == AutoMoveOutcome.WIP_BLOCKED;
         }
 
+        realtimeHub.publishToProject(projectId, "board:changed",
+                Map.of("itemId", targetItem.getId().toString(), "action", "github_push"));
+        externalChatWebhookService.sendAsync(
+                project.getChatWebhookUrl(),
+                "[" + project.getName() + "] Push en GitHub (" + link.getStatus().name() + ") → "
+                        + targetItem.getItemKey() + ": " + shortSha(link.getCommitSha())
+        );
+
         Map<String, Object> response = new LinkedHashMap<>();
         response.put("status", link.getStatus().name());
         response.put("deliveryId", link.getDeliveryId());
@@ -270,6 +286,8 @@ public class GitHubWebhookService {
                 List<TeamMember> teamMembers = teamMemberRepository.findByTeamIdWithUser(project.getTeam().getId());
                 tryAutoMoveToReview(project, item, actor, teamMembers);
             }
+            realtimeHub.publishToProject(project.getId(), "board:changed",
+                    Map.of("itemId", item.getId().toString(), "action", "commit_confirmed"));
         }
 
         return itemService.getItem(itemId, userId);
@@ -310,6 +328,8 @@ public class GitHubWebhookService {
                     CommitLinkStatus.SUGGESTED.name(),
                     CommitLinkStatus.IGNORED.name() + ":" + shortSha(link.getCommitSha())
             );
+            realtimeHub.publishToProject(project.getId(), "board:changed",
+                    Map.of("itemId", item.getId().toString(), "action", "commit_dismissed"));
         }
 
         return itemService.getItem(itemId, userId);

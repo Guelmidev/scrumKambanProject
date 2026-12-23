@@ -3,6 +3,7 @@ package com.agileorganizer.notification;
 import com.agileorganizer.exception.BusinessException;
 import com.agileorganizer.notification.dto.NotificationResponse;
 import com.agileorganizer.project.Project;
+import com.agileorganizer.realtime.RealtimeHub;
 import com.agileorganizer.user.User;
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
@@ -16,9 +17,12 @@ import java.util.UUID;
 public class NotificationService {
 
     private final NotificationRepository notificationRepository;
+    private final RealtimeHub realtimeHub;
 
-    public NotificationService(NotificationRepository notificationRepository) {
+    public NotificationService(NotificationRepository notificationRepository,
+                               RealtimeHub realtimeHub) {
         this.notificationRepository = notificationRepository;
+        this.realtimeHub = realtimeHub;
     }
 
     @Transactional
@@ -31,7 +35,9 @@ public class NotificationService {
         notification.setTargetUrl(truncate(targetUrl, 255));
         notification.setIsRead(false);
         notification.setCreatedAt(Instant.now());
-        return notificationRepository.save(notification);
+        notification = notificationRepository.save(notification);
+        realtimeHub.publishToUser(recipient.getId(), "notification:new", NotificationResponse.from(notification));
+        return notification;
     }
 
     @Transactional(readOnly = true)

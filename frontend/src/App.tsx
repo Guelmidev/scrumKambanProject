@@ -14,6 +14,7 @@ import { BacklogPage } from './pages/BacklogPage';
 import { SprintsPage } from './pages/SprintsPage';
 import { CalendarPage } from './pages/CalendarPage';
 import { MetricsPage } from './pages/MetricsPage';
+import { ChatPage } from './pages/ChatPage';
 import { TeamPage } from './pages/TeamPage';
 import { SettingsPage } from './pages/SettingsPage';
 
@@ -37,6 +38,7 @@ export function App() {
                     <Route path="/backlog" element={<BacklogPage />} />
                     <Route path="/sprints" element={<SprintsPage />} />
                     <Route path="/metrics" element={<MetricsPage />} />
+                    <Route path="/chat" element={<ChatPage />} />
                     <Route path="/team" element={<TeamPage />} />
                     <Route path="/teams" element={<Navigate to="/team" replace />} />
                     <Route path="/settings" element={<SettingsPage />} />
@@ -46,6 +48,7 @@ export function App() {
                     <Route path="/projects/:projectId/backlog" element={<BacklogPage />} />
                     <Route path="/projects/:projectId/sprints" element={<SprintsPage />} />
                     <Route path="/projects/:projectId/metrics" element={<MetricsPage />} />
+                    <Route path="/projects/:projectId/chat" element={<ChatPage />} />
                     <Route path="/projects/:projectId/team" element={<TeamPage />} />
                     <Route path="/projects/:projectId/settings" element={<SettingsPage />} />
                   </Route>

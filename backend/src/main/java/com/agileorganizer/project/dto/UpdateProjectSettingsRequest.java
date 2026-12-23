@@ -17,6 +17,8 @@ public record UpdateProjectSettingsRequest(
         @Size(max = 255)
         String githubRepoUrl,
         @Size(max = 255)
-        String githubWebhookSecret
+        String githubWebhookSecret,
+        @Size(max = 1000)
+        String chatWebhookUrl
 ) {
 }

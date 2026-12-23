@@ -10,6 +10,8 @@ import {
   GitCommitHorizontal,
   Image as ImageIcon,
   Loader2,
+  MessageCircle,
+  Send,
   Settings as SettingsIcon,
   Trash2,
   Upload,
@@ -63,6 +65,8 @@ export function SettingsPage() {
   const [autoMoveToReviewOnPush, setAutoMoveToReviewOnPush] = useState(true);
   const [githubRepoUrl, setGithubRepoUrl] = useState('');
   const [githubWebhookSecret, setGithubWebhookSecret] = useState('');
+  const [chatWebhookUrl, setChatWebhookUrl] = useState('');
+  const [testingChatWebhook, setTestingChatWebhook] = useState(false);
   const [showSecret, setShowSecret] = useState(false);
   const [saving, setSaving] = useState(false);
 
@@ -81,6 +85,7 @@ export function SettingsPage() {
     setAutoMoveToReviewOnPush(Boolean(selectedProject.autoMoveToReviewOnPush ?? true));
     setGithubRepoUrl(selectedProject.githubRepoUrl ?? '');
     setGithubWebhookSecret('');
+    setChatWebhookUrl(selectedProject.chatWebhookUrl ?? '');
 
     let active = true;
     setLoadingDeliveries(true);
@@ -155,6 +160,7 @@ export function SettingsPage() {
         autoMoveToReviewOnPush,
         githubRepoUrl: githubRepoUrl.trim() || undefined,
         githubWebhookSecret: githubWebhookSecret.trim() || undefined,
+        chatWebhookUrl: chatWebhookUrl.trim(),
       });
       updateSelectedProject(updated);
       await Promise.all([refreshTeams(selectedTeam?.id, updated.id), refreshProject()]);
@@ -296,6 +302,22 @@ export function SettingsPage() {
       showError(err, 'No se pudo simular el matching.');
     } finally {
       setDryRunning(false);
+    }
+  };
+
+  const handleTestChatWebhook = async () => {
+    setTestingChatWebhook(true);
+    try {
+      const res = await projectApi.testChatWebhook(selectedProject.id);
+      if (res.delivered) {
+        showSuccess(`Mensaje de prueba enviado (HTTP ${res.httpStatus}).`);
+      } else {
+        showError(new Error(`El webhook respondió HTTP ${res.httpStatus}.`));
+      }
+    } catch (err) {
+      showError(err, 'No se pudo probar el webhook de Teams/Slack.');
+    } finally {
+      setTestingChatWebhook(false);
     }
   };
 
@@ -502,6 +524,37 @@ export function SettingsPage() {
             <p className="mt-1.5 text-[11px] text-text-secondary">
               Configura Content type como <code className="text-text-primary">application/json</code> y selecciona el evento <code className="text-text-primary">push</code>. Para pruebas locales usa <code className="text-text-primary">smee.io</code> o <code className="text-text-primary">ngrok</code> (ver README).
             </p>
+          </div>
+        </section>
+
+        <section className="rounded-lg border border-border-subtle bg-surface p-5 space-y-3">
+          <div className="flex items-center gap-2">
+            <MessageCircle className="h-4 w-4 text-accent" />
+            <h2 className="text-sm font-semibold text-text-primary">Notificaciones a Microsoft Teams / Slack</h2>
+          </div>
+          <p className="text-xs text-text-secondary">
+            Opcional: pega la URL de un <em>Incoming Webhook</em> de Teams o Slack para enviar avisos automáticos al mover tareas a revisión/hecho o recibir pushes de GitHub.
+          </p>
+          <div className="flex flex-wrap gap-2">
+            <input
+              type="url"
+              disabled={!canEdit}
+              value={chatWebhookUrl}
+              onChange={(e) => setChatWebhookUrl(e.target.value)}
+              placeholder="https://hooks.slack.com/services/... o https://...webhook.office.com/..."
+              className="min-w-[220px] flex-1 rounded-md border border-border-subtle bg-app px-3 py-2 text-xs text-text-primary outline-none focus:border-accent disabled:opacity-60"
+            />
+            {canEdit && selectedProject.chatWebhookUrl && (
+              <button
+                type="button"
+                disabled={testingChatWebhook}
+                onClick={() => void handleTestChatWebhook()}
+                className="inline-flex items-center gap-1.5 rounded-md border border-border-subtle bg-app px-3 py-2 text-xs font-medium text-text-primary hover:border-accent disabled:opacity-50 cursor-pointer"
+              >
+                {testingChatWebhook ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Send className="h-3.5 w-3.5" />}
+                Probar
+              </button>
+            )}
           </div>
         </section>
 

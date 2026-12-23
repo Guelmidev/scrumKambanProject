@@ -1,6 +1,8 @@
 package com.agileorganizer.item;
 
 import com.agileorganizer.audit.AuditLogService;
+import com.agileorganizer.chat.ExternalChatWebhookService;
+import com.agileorganizer.chat.MentionParser;
 import com.agileorganizer.exception.BusinessException;
 import com.agileorganizer.github.CommitLinkStatus;
 import com.agileorganizer.github.GitHubCommitLink;
@@ -16,6 +18,7 @@ import com.agileorganizer.project.ApprovalMode;
 import com.agileorganizer.project.Methodology;
 import com.agileorganizer.project.Project;
 import com.agileorganizer.project.ProjectRepository;
+import com.agileorganizer.realtime.RealtimeHub;
 import com.agileorganizer.security.TeamAccessGuard;
 import com.agileorganizer.sprint.Sprint;
 import com.agileorganizer.sprint.SprintRepository;
@@ -25,6 +28,9 @@ import com.agileorganizer.team.TeamMemberRepository;
 import com.agileorganizer.team.TeamRole;
 import com.agileorganizer.user.User;
 import jakarta.persistence.criteria.Predicate;
+import jakarta.persistence.criteria.Root;
+import jakarta.persistence.criteria.Subquery;
+import org.springframework.data.domain.PageRequest;
 import org.springframework.data.domain.Sort;
 import org.springframework.data.jpa.domain.Specification;
 import org.springframework.http.HttpStatus;
@@ -50,6 +56,8 @@ public class ItemService {
     private final TeamAccessGuard teamAccessGuard;
     private final AuditLogService auditLogService;
     private final NotificationService notificationService;
+    private final RealtimeHub realtimeHub;
+    private final ExternalChatWebhookService externalChatWebhookService;
 
     public ItemService(BacklogItemRepository backlogItemRepository,
                        ChecklistItemRepository checklistItemRepository,
@@ -61,7 +69,9 @@ public class ItemService {
                        TeamMemberRepository teamMemberRepository,
                        TeamAccessGuard teamAccessGuard,
                        AuditLogService auditLogService,
-                       NotificationService notificationService) {
+                       NotificationService notificationService,
+                       RealtimeHub realtimeHub,
+                       ExternalChatWebhookService externalChatWebhookService) {
         this.backlogItemRepository = backlogItemRepository;
         this.checklistItemRepository = checklistItemRepository;
         this.taskCommentRepository = taskCommentRepository;
@@ -73,6 +83,8 @@ public class ItemService {
         this.teamAccessGuard = teamAccessGuard;
         this.auditLogService = auditLogService;
         this.notificationService = notificationService;
+        this.realtimeHub = realtimeHub;
+        this.externalChatWebhookService = externalChatWebhookService;
     }
 
     @Transactional(readOnly = true)
@@ -83,6 +95,19 @@ public class ItemService {
                                                Boolean blocked,
                                                String q,
                                                UUID sprintId) {
+        return listItems(projectId, userId, status, assigneeId, blocked, q, sprintId, null, null);
+    }
+
+    @Transactional(readOnly = true)
+    public List<BacklogItemResponse> listItems(UUID projectId,
+                                               UUID userId,
+                                               ItemStatus status,
+                                               UUID assigneeId,
+                                               Boolean blocked,
+                                               String q,
+                                               UUID sprintId,
+                                               Integer page,
+                                               Integer size) {
         teamAccessGuard.requireProjectMembership(projectId, userId);
 
         Specification<BacklogItem> spec = (root, query, cb) -> {
@@ -104,16 +129,27 @@ public class ItemService {
             }
             if (q != null && !q.isBlank()) {
                 String pattern = "%" + q.trim().toLowerCase(Locale.ROOT) + "%";
+                Subquery<UUID> commentSub = query.subquery(UUID.class);
+                Root<TaskComment> commentRoot = commentSub.from(TaskComment.class);
+                commentSub.select(commentRoot.get("item").get("id"))
+                        .where(
+                                cb.equal(commentRoot.get("item").get("id"), root.get("id")),
+                                cb.like(cb.lower(commentRoot.get("content")), pattern)
+                        );
                 predicates.add(cb.or(
                         cb.like(cb.lower(root.get("title")), pattern),
-                        cb.like(cb.lower(root.get("itemKey")), pattern)
+                        cb.like(cb.lower(root.get("itemKey")), pattern),
+                        cb.like(cb.lower(cb.coalesce(root.get("description"), "")), pattern),
+                        cb.exists(commentSub)
                 ));
             }
             return cb.and(predicates.toArray(new Predicate[0]));
         };
 
-        List<BacklogItem> items = backlogItemRepository.findAll(
-                spec, Sort.by(Sort.Order.asc("position"), Sort.Order.asc("createdAt")));
+        Sort sort = Sort.by(Sort.Order.asc("position"), Sort.Order.asc("createdAt"));
+        List<BacklogItem> items = (page != null && size != null && page >= 0 && size > 0)
+                ? backlogItemRepository.findAll(spec, PageRequest.of(page, Math.min(size, 200), sort)).getContent()
+                : backlogItemRepository.findAll(spec, sort);
 
         if (items.isEmpty()) {
             return List.of();
@@ -128,6 +164,14 @@ public class ItemService {
         for (ItemAttachment att : attachmentRepository.findByItemIdInWithUploaderOrderByCreatedAtDesc(itemIds)) {
             attachmentCounts.merge(att.getItem().getId(), 1L, Long::sum);
         }
+        // Single grouped query for checklist counts (eliminates N+1)
+        Map<UUID, long[]> checklistCounts = new HashMap<>();
+        for (Object[] row : checklistItemRepository.countGroupedByItemIds(itemIds)) {
+            UUID rowItemId = (UUID) row[0];
+            long total = ((Number) row[1]).longValue();
+            long completed = row[2] != null ? ((Number) row[2]).longValue() : 0L;
+            checklistCounts.put(rowItemId, new long[]{total, completed});
+        }
 
         return items.stream()
                 .map(item -> {
@@ -138,10 +182,11 @@ public class ItemService {
                     List<GitHubCommitLinkResponse> linkDtos = links.stream()
                             .map(GitHubCommitLinkResponse::from)
                             .toList();
+                    long[] cl = checklistCounts.getOrDefault(item.getId(), new long[]{0L, 0L});
                     return BacklogItemResponse.from(
                             item,
-                            checklistItemRepository.countByItemId(item.getId()),
-                            checklistItemRepository.countByItemIdAndIsCompletedTrue(item.getId()),
+                            cl[0],
+                            cl[1],
                             List.of(),
                             List.of(),
                             latestCommitUrl,
@@ -228,6 +273,7 @@ public class ItemService {
                     "/projects/" + project.getId() + "/board?item=" + item.getId()
             );
         }
+        realtimeHub.publishToProject(project.getId(), "board:changed", Map.of("itemId", item.getId().toString(), "action", "created"));
         return toDetailedResponse(item);
     }
 
@@ -405,6 +451,7 @@ public class ItemService {
         }
 
         item = backlogItemRepository.saveAndFlush(item);
+        realtimeHub.publishToProject(item.getProject().getId(), "board:changed", Map.of("itemId", item.getId().toString(), "action", "updated"));
         return toDetailedResponse(item);
     }
 
@@ -414,6 +461,7 @@ public class ItemService {
         teamAccessGuard.requireProjectRole(item.getProject().getId(), userId, TeamRole.OWNER, TeamRole.PO, TeamRole.SM);
         item.setDeletedAt(Instant.now());
         backlogItemRepository.saveAndFlush(item);
+        realtimeHub.publishToProject(item.getProject().getId(), "board:changed", Map.of("itemId", item.getId().toString(), "action", "deleted"));
     }
 
     @Transactional
@@ -428,6 +476,7 @@ public class ItemService {
         teamAccessGuard.requireProjectRole(item.getProject().getId(), userId, TeamRole.OWNER, TeamRole.PO, TeamRole.SM);
         item.setDeletedAt(null);
         item = backlogItemRepository.saveAndFlush(item);
+        realtimeHub.publishToProject(item.getProject().getId(), "board:changed", Map.of("itemId", item.getId().toString(), "action", "restored"));
         return toDetailedResponse(item);
     }
 
@@ -498,6 +547,13 @@ public class ItemService {
         item = backlogItemRepository.saveAndFlush(item);
         auditLogService.log(project, item, item.getSprintId(), actor, "status", from.name(), target.name());
         emitTransitionNotifications(project, item, actor, from, target);
+        realtimeHub.publishToProject(project.getId(), "board:changed", Map.of("itemId", item.getId().toString(), "action", "transitioned", "status", target.name()));
+        if (target == ItemStatus.IN_REVIEW || target == ItemStatus.DONE) {
+            externalChatWebhookService.sendAsync(
+                    project.getChatWebhookUrl(),
+                    "[" + project.getName() + "] " + actor.getName() + " movió " + item.getItemKey() + " («" + item.getTitle() + "») a " + target.name()
+            );
+        }
         return toDetailedResponse(item);
     }
 
@@ -552,12 +608,83 @@ public class ItemService {
     public CommentResponse addComment(UUID itemId, UUID userId, CreateCommentRequest request) {
         BacklogItem item = findActiveItemOrThrow(itemId);
         TeamAccessGuard.ProjectContext ctx = teamAccessGuard.requireProjectMembership(item.getProject().getId(), userId);
+        User author = ctx.membership().getUser();
+        Project project = item.getProject();
 
         TaskComment comment = new TaskComment();
         comment.setItem(item);
-        comment.setAuthor(ctx.membership().getUser());
+        comment.setAuthor(author);
         comment.setContent(request.content().trim());
-        return CommentResponse.from(taskCommentRepository.save(comment));
+        comment = taskCommentRepository.save(comment);
+
+        List<TeamMember> members = teamMemberRepository.findByTeamIdWithUser(project.getTeam().getId());
+        List<User> mentioned = MentionParser.resolveMentionedUsers(comment.getContent(), members, author.getId());
+        for (User target : mentioned) {
+            notificationService.notify(
+                    target,
+                    project,
+                    NotificationType.MENTIONED,
+                    author.getName() + " te mencionó en " + item.getItemKey() + ": " + item.getTitle(),
+                    "/board?item=" + item.getId()
+            );
+        }
+
+        realtimeHub.publishToProject(project.getId(), "board:changed", Map.of("itemId", item.getId().toString(), "action", "comment_added"));
+        return CommentResponse.from(comment);
+    }
+
+    @Transactional
+    public CommentResponse updateComment(UUID commentId, UUID userId, CreateCommentRequest request) {
+        TaskComment comment = taskCommentRepository.findById(commentId)
+                .orElseThrow(() -> new BusinessException(
+                        HttpStatus.NOT_FOUND,
+                        "RESOURCE_NOT_FOUND",
+                        "Comentario no encontrado.",
+                        "Recarga la tarea e inténtalo de nuevo."
+                ));
+        teamAccessGuard.requireProjectMembership(comment.getItem().getProject().getId(), userId);
+        if (!comment.getAuthor().getId().equals(userId)) {
+            throw new BusinessException(
+                    HttpStatus.FORBIDDEN,
+                    "FORBIDDEN_ROLE",
+                    "Solo puedes editar tus propios comentarios.",
+                    "Pide al autor que edite el comentario."
+            );
+        }
+        comment.setContent(request.content().trim());
+        comment.setUpdatedAt(Instant.now());
+        comment = taskCommentRepository.save(comment);
+        realtimeHub.publishToProject(comment.getItem().getProject().getId(), "board:changed",
+                Map.of("itemId", comment.getItem().getId().toString(), "action", "comment_updated"));
+        return CommentResponse.from(comment);
+    }
+
+    @Transactional
+    public void deleteComment(UUID commentId, UUID userId) {
+        TaskComment comment = taskCommentRepository.findById(commentId)
+                .orElseThrow(() -> new BusinessException(
+                        HttpStatus.NOT_FOUND,
+                        "RESOURCE_NOT_FOUND",
+                        "Comentario no encontrado.",
+                        "Puede que ya haya sido eliminado."
+                ));
+        UUID projectId = comment.getItem().getProject().getId();
+        UUID itemId = comment.getItem().getId();
+        TeamAccessGuard.ProjectContext ctx = teamAccessGuard.requireProjectMembership(projectId, userId);
+        TeamRole role = ctx.membership().getRole();
+        boolean isAuthor = comment.getAuthor().getId().equals(userId);
+        boolean isManager = role == TeamRole.OWNER || role == TeamRole.PO || role == TeamRole.SM;
+        if (!isAuthor && !isManager) {
+            throw new BusinessException(
+                    HttpStatus.FORBIDDEN,
+                    "FORBIDDEN_ROLE",
+                    "Solo el autor o un OWNER/PO/SM puede eliminar este comentario.",
+                    "No tienes permisos para eliminar comentarios de otros miembros."
+            );
+        }
+        taskCommentRepository.delete(comment);
+        realtimeHub.publishToProject(projectId, "board:changed",
+                Map.of("itemId", itemId.toString(), "action", "comment_deleted"));
     }
 
     private boolean isAllowedTransition(Project project, ItemStatus from, ItemStatus target) {

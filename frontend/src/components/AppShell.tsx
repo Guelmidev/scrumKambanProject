@@ -11,6 +11,7 @@ import {
   ListTodo,
   Loader2,
   LogOut,
+  MessageCircle,
   Moon,
   Repeat,
   Search,
@@ -35,6 +36,7 @@ const MODULE_NAV_META: Record<AppModuleKey, { label: string; to: string; icon: t
   backlog: { label: 'Backlog', to: '/backlog', icon: ListTodo },
   sprints: { label: 'Sprints', to: '/sprints', icon: Repeat },
   metrics: { label: 'Métricas', to: '/metrics', icon: BarChart3 },
+  chat: { label: 'Chat', to: '/chat', icon: MessageCircle },
   team: { label: 'Equipo', to: '/team', icon: Users },
   settings: { label: 'Ajustes', to: '/settings', icon: Settings },
 };

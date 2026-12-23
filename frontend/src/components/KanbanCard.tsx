@@ -16,6 +16,7 @@ import type { BacklogItem, ItemType } from '../types/api';
 interface KanbanCardProps {
   item: BacklogItem;
   showStoryPoints: boolean;
+  compact?: boolean;
   isDragging?: boolean;
   onOpen: (itemId: string) => void;
   onConfirmCommit?: (item: BacklogItem, linkId: string) => Promise<void>;
@@ -42,6 +43,7 @@ function getAgeDays(item: BacklogItem): number | null {
 export function KanbanCard({
   item,
   showStoryPoints,
+  compact = true,
   isDragging = false,
   onOpen,
   onConfirmCommit,
@@ -115,7 +117,7 @@ export function KanbanCard({
           : 'border-border-subtle bg-surface hover:border-accent/60'
       }`}
     >
-      {item.coverUrl && (
+      {!compact && item.coverUrl && (
         <div className="h-24 w-full overflow-hidden border-b border-border-subtle bg-app">
           <img
             src={item.coverUrl}
@@ -127,81 +129,40 @@ export function KanbanCard({
       )}
 
       <div className="p-3">
-        <div className="flex items-center justify-between gap-2">
-          <span className="font-mono text-[11px] font-medium text-text-secondary">
-            {item.itemKey}
-          </span>
-          <div className="flex items-center gap-1.5">
-            {ageDays !== null && (
-              <span
-                title={`Lleva ${ageDays} días en ${item.status}`}
-                className={`inline-flex items-center gap-0.5 rounded border px-1 py-0.5 text-[10px] font-medium tabular-nums ${
-                  ageDays >= 6 ? 'ao-badge-danger' : 'ao-badge-warn'
-                }`}
-              >
-                <Clock className="h-2.5 w-2.5" />
-                {ageDays}d
-              </span>
-            )}
-            <span
-              className={`inline-flex items-center rounded border px-1.5 py-0.5 text-[10px] font-medium ${
-                TYPE_BADGE_CLASSES[item.type]
+        {compact ? (
+          /* Vista compacta y clara: título, clave, avatar y solo 1 alerta accionable */
+          <>
+            <p
+              className={`text-sm font-medium leading-snug ${
+                item.status === 'DONE' ? 'text-text-secondary line-through' : 'text-text-primary'
               }`}
             >
-              {TYPE_LABELS[item.type]}
-            </span>
-          </div>
-        </div>
+              {item.title}
+            </p>
 
-        <p
-          className={`mt-2 text-sm font-medium leading-snug ${
-            item.status === 'DONE' ? 'text-text-secondary line-through' : 'text-text-primary'
-          }`}
-        >
-          {item.title}
-        </p>
-
-        {item.isBlocked && (
-          <div
-            title={item.blockReason ?? 'Tarea bloqueada'}
-            className="ao-badge-danger mt-2 inline-flex max-w-full items-center gap-1 rounded border px-1.5 py-0.5 text-[11px] font-medium"
-          >
-            <AlertOctagon className="h-3 w-3 shrink-0" />
-            <span className="truncate">{item.blockReason || 'Bloqueada'}</span>
-          </div>
-        )}
-
-        {(item.latestCommitUrl || item.hasSuggestedCommits) && (
-          <div className="mt-2.5 flex flex-wrap items-center gap-1.5">
-            {item.latestCommitUrl && (
-              <a
-                href={item.latestCommitUrl}
-                target="_blank"
-                rel="noopener noreferrer"
-                onClick={(e) => e.stopPropagation()}
-                className="inline-flex items-center gap-1 rounded border border-border-subtle bg-app px-2 py-0.5 text-[11px] font-medium text-text-primary transition-colors hover:border-accent hover:text-accent"
-              >
-                <span>Ver código</span>
-                <ExternalLink className="h-2.5 w-2.5 shrink-0 opacity-70" />
-              </a>
-            )}
-            {item.hasSuggestedCommits && (
+            {item.isBlocked ? (
               <div
-                className="ao-badge-warn inline-flex flex-wrap items-center gap-1 rounded border px-1.5 py-0.5 text-[10px] font-medium"
+                title={item.blockReason ?? 'Tarea bloqueada'}
+                className="ao-badge-danger mt-2 inline-flex max-w-full items-center gap-1 rounded border px-1.5 py-0.5 text-[10px] font-medium"
+              >
+                <AlertOctagon className="h-3 w-3 shrink-0" />
+                <span className="truncate">{item.blockReason || 'Bloqueada'}</span>
+              </div>
+            ) : item.hasSuggestedCommits ? (
+              <div
+                className="ao-badge-warn mt-2 inline-flex items-center gap-1 rounded border px-1.5 py-0.5 text-[10px] font-medium"
                 onClick={(e) => e.stopPropagation()}
               >
                 <GitCommitHorizontal className="h-3 w-3 shrink-0" />
-                <span>Sugerido</span>
+                <span>Commit</span>
                 {suggestedLinkId && onConfirmCommit && (
                   <button
                     type="button"
                     disabled={commitBusy}
                     onClick={handleConfirm}
-                    title="Confirmar commit en 1 clic"
-                    className="ml-0.5 inline-flex items-center gap-0.5 rounded bg-emerald-600 px-1 py-0.5 text-[10px] font-semibold text-white hover:bg-emerald-700 disabled:opacity-50 cursor-pointer"
+                    className="ml-0.5 inline-flex items-center gap-0.5 rounded bg-emerald-600 px-1 py-0.5 text-[10px] font-semibold text-white hover:bg-emerald-700 cursor-pointer"
                   >
-                    <Check className="h-2.5 w-2.5" />
-                    Ok
+                    <Check className="h-2.5 w-2.5" /> Ok
                   </button>
                 )}
                 {suggestedLinkId && onDismissCommit && (
@@ -209,50 +170,162 @@ export function KanbanCard({
                     type="button"
                     disabled={commitBusy}
                     onClick={handleDismiss}
-                    title="Descartar sugerencia"
-                    className="inline-flex items-center justify-center rounded bg-black/10 p-0.5 hover:bg-black/20 disabled:opacity-50 cursor-pointer dark:bg-white/10 dark:hover:bg-white/20"
+                    className="rounded p-0.5 hover:bg-black/10 dark:hover:bg-white/10 cursor-pointer"
+                    title="Descartar"
                   >
                     <X className="h-2.5 w-2.5" />
                   </button>
                 )}
               </div>
+            ) : null}
+
+            <div className="mt-2.5 flex items-center justify-between gap-2">
+              <div className="flex items-center gap-2">
+                <span className="font-mono text-[11px] text-text-secondary">{item.itemKey}</span>
+                {showStoryPoints && item.storyPoints !== null && item.storyPoints !== undefined && (
+                  <span className="text-[11px] font-medium tabular-nums text-text-secondary">
+                    {item.storyPoints}p
+                  </span>
+                )}
+              </div>
+              {item.assigneeName ? (
+                <Avatar name={item.assigneeName} size="xs" />
+              ) : (
+                <span className="h-5 w-5 rounded-full border border-dashed border-border-subtle" title="Sin asignar" />
+              )}
+            </div>
+          </>
+        ) : (
+          /* Vista detallada con todos los metadatos */
+          <>
+            <div className="flex items-center justify-between gap-2">
+              <span className="font-mono text-[11px] font-medium text-text-secondary">
+                {item.itemKey}
+              </span>
+              <div className="flex items-center gap-1.5">
+                {ageDays !== null && (
+                  <span
+                    title={`Lleva ${ageDays} días en ${item.status}`}
+                    className={`inline-flex items-center gap-0.5 rounded border px-1 py-0.5 text-[10px] font-medium tabular-nums ${
+                      ageDays >= 6 ? 'ao-badge-danger' : 'ao-badge-warn'
+                    }`}
+                  >
+                    <Clock className="h-2.5 w-2.5" />
+                    {ageDays}d
+                  </span>
+                )}
+                <span
+                  className={`inline-flex items-center rounded border px-1.5 py-0.5 text-[10px] font-medium ${
+                    TYPE_BADGE_CLASSES[item.type]
+                  }`}
+                >
+                  {TYPE_LABELS[item.type]}
+                </span>
+              </div>
+            </div>
+
+            <p
+              className={`mt-2 text-sm font-medium leading-snug ${
+                item.status === 'DONE' ? 'text-text-secondary line-through' : 'text-text-primary'
+              }`}
+            >
+              {item.title}
+            </p>
+
+            {item.isBlocked && (
+              <div
+                title={item.blockReason ?? 'Tarea bloqueada'}
+                className="ao-badge-danger mt-2 inline-flex max-w-full items-center gap-1 rounded border px-1.5 py-0.5 text-[11px] font-medium"
+              >
+                <AlertOctagon className="h-3 w-3 shrink-0" />
+                <span className="truncate">{item.blockReason || 'Bloqueada'}</span>
+              </div>
             )}
-          </div>
+
+            {(item.latestCommitUrl || item.hasSuggestedCommits) && (
+              <div className="mt-2.5 flex flex-wrap items-center gap-1.5">
+                {item.latestCommitUrl && (
+                  <a
+                    href={item.latestCommitUrl}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    onClick={(e) => e.stopPropagation()}
+                    className="inline-flex items-center gap-1 rounded border border-border-subtle bg-app px-2 py-0.5 text-[11px] font-medium text-text-primary transition-colors hover:border-accent hover:text-accent"
+                  >
+                    <span>Ver código</span>
+                    <ExternalLink className="h-2.5 w-2.5 shrink-0 opacity-70" />
+                  </a>
+                )}
+                {item.hasSuggestedCommits && (
+                  <div
+                    className="ao-badge-warn inline-flex flex-wrap items-center gap-1 rounded border px-1.5 py-0.5 text-[10px] font-medium"
+                    onClick={(e) => e.stopPropagation()}
+                  >
+                    <GitCommitHorizontal className="h-3 w-3 shrink-0" />
+                    <span>Sugerido</span>
+                    {suggestedLinkId && onConfirmCommit && (
+                      <button
+                        type="button"
+                        disabled={commitBusy}
+                        onClick={handleConfirm}
+                        title="Confirmar commit en 1 clic"
+                        className="ml-0.5 inline-flex items-center gap-0.5 rounded bg-emerald-600 px-1 py-0.5 text-[10px] font-semibold text-white hover:bg-emerald-700 disabled:opacity-50 cursor-pointer"
+                      >
+                        <Check className="h-2.5 w-2.5" />
+                        Ok
+                      </button>
+                    )}
+                    {suggestedLinkId && onDismissCommit && (
+                      <button
+                        type="button"
+                        disabled={commitBusy}
+                        onClick={handleDismiss}
+                        title="Descartar sugerencia"
+                        className="inline-flex items-center justify-center rounded bg-black/10 p-0.5 hover:bg-black/20 disabled:opacity-50 cursor-pointer dark:bg-white/10 dark:hover:bg-white/20"
+                      >
+                        <X className="h-2.5 w-2.5" />
+                      </button>
+                    )}
+                  </div>
+                )}
+              </div>
+            )}
+
+            <div className="mt-3 flex items-center justify-between gap-2 text-xs text-text-secondary">
+              <div className="flex items-center gap-2">
+                {showStoryPoints && item.storyPoints !== null && item.storyPoints !== undefined && (
+                  <span
+                    title="Story points"
+                    className="inline-flex h-5 min-w-5 items-center justify-center rounded border border-border-subtle bg-app px-1.5 text-[11px] font-semibold tabular-nums text-text-primary"
+                  >
+                    {item.storyPoints}
+                  </span>
+                )}
+                {item.checklistTotal > 0 && (
+                  <span className="inline-flex items-center gap-1 tabular-nums">
+                    <CheckSquare className="h-3.5 w-3.5" />
+                    {item.checklistCompleted}/{item.checklistTotal}
+                  </span>
+                )}
+                {item.attachmentCount > 0 && (
+                  <span
+                    title={`${item.attachmentCount} adjunto(s)`}
+                    className="inline-flex items-center gap-0.5 tabular-nums"
+                  >
+                    <Paperclip className="h-3 w-3" />
+                    {item.attachmentCount}
+                  </span>
+                )}
+              </div>
+
+              {item.assigneeName ? (
+                <Avatar name={item.assigneeName} size="sm" />
+              ) : (
+                <span className="text-[11px] text-text-secondary/70">Sin asignar</span>
+              )}
+            </div>
+          </>
         )}
-
-        <div className="mt-3 flex items-center justify-between gap-2 text-xs text-text-secondary">
-          <div className="flex items-center gap-2">
-            {showStoryPoints && item.storyPoints !== null && item.storyPoints !== undefined && (
-              <span
-                title="Story points"
-                className="inline-flex h-5 min-w-5 items-center justify-center rounded border border-border-subtle bg-app px-1.5 text-[11px] font-semibold tabular-nums text-text-primary"
-              >
-                {item.storyPoints}
-              </span>
-            )}
-            {item.checklistTotal > 0 && (
-              <span className="inline-flex items-center gap-1 tabular-nums">
-                <CheckSquare className="h-3.5 w-3.5" />
-                {item.checklistCompleted}/{item.checklistTotal}
-              </span>
-            )}
-            {item.attachmentCount > 0 && (
-              <span
-                title={`${item.attachmentCount} adjunto(s)`}
-                className="inline-flex items-center gap-0.5 tabular-nums"
-              >
-                <Paperclip className="h-3 w-3" />
-                {item.attachmentCount}
-              </span>
-            )}
-          </div>
-
-          {item.assigneeName ? (
-            <Avatar name={item.assigneeName} size="sm" />
-          ) : (
-            <span className="text-[11px] text-text-secondary/70">Sin asignar</span>
-          )}
-        </div>
       </div>
     </div>
   );

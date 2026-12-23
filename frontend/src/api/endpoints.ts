@@ -5,6 +5,8 @@ import type {
   BacklogItem,
   CalendarEvent,
   CalendarResponse,
+  ChatChannelType,
+  ChatMessage,
   ChecklistItem,
   CloseSprintRequest,
   CreateCalendarEventRequest,
@@ -27,6 +29,7 @@ import type {
   Project,
   RegisterRequest,
   RetroNote,
+  SendChatMessageRequest,
   Sprint,
   SprintMetrics,
   TaskComment,
@@ -224,6 +227,12 @@ export const projectApi = {
       body: JSON.stringify({ commitMessage, authorId: authorId || undefined }),
     });
   },
+  testChatWebhook(projectId: string) {
+    return apiRequest<{ delivered: boolean; httpStatus: number }>(
+      `/api/projects/${projectId}/chat-webhook/test`,
+      { method: 'POST' }
+    );
+  },
 };
 
 export const itemApi = {
@@ -282,6 +291,17 @@ export const itemApi = {
     return apiRequest<TaskComment>(`/api/items/${id}/comments`, {
       method: 'POST',
       body: JSON.stringify(data),
+    });
+  },
+  updateComment(commentId: string, content: string) {
+    return apiRequest<TaskComment>(`/api/comments/${commentId}`, {
+      method: 'PATCH',
+      body: JSON.stringify({ content }),
+    });
+  },
+  deleteComment(commentId: string) {
+    return apiRequest<void>(`/api/comments/${commentId}`, {
+      method: 'DELETE',
     });
   },
   confirmCommitLink(id: string, linkId: string) {
@@ -395,6 +415,27 @@ export const notificationApi = {
   markAsRead(id: string) {
     return apiRequest<NotificationItem>(`/api/notifications/${id}/read`, {
       method: 'PATCH',
+    });
+  },
+};
+
+export const chatApi = {
+  listMessages(teamId: string, channel: ChatChannelType, peerId?: string, limit = 60) {
+    const params = new URLSearchParams({ channel, limit: String(limit) });
+    if (peerId) params.set('peerId', peerId);
+    return apiRequest<ChatMessage[]>(`/api/teams/${teamId}/chat/messages?${params.toString()}`, {
+      method: 'GET',
+    });
+  },
+  sendMessage(teamId: string, data: SendChatMessageRequest) {
+    return apiRequest<ChatMessage>(`/api/teams/${teamId}/chat/messages`, {
+      method: 'POST',
+      body: JSON.stringify(data),
+    });
+  },
+  deleteMessage(messageId: string) {
+    return apiRequest<void>(`/api/chat/messages/${messageId}`, {
+      method: 'DELETE',
     });
   },
 };

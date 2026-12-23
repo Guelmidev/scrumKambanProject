@@ -27,8 +27,10 @@ public class ItemController {
                                                @RequestParam(required = false) Boolean blocked,
                                                @RequestParam(required = false) String q,
                                                @RequestParam(required = false) UUID sprintId,
+                                               @RequestParam(required = false) Integer page,
+                                               @RequestParam(required = false) Integer size,
                                                @AuthenticationPrincipal AuthenticatedUser principal) {
-        return itemService.listItems(projectId, principal.id(), status, assigneeId, blocked, q, sprintId);
+        return itemService.listItems(projectId, principal.id(), status, assigneeId, blocked, q, sprintId, page, size);
     }
 
     @GetMapping("/api/items/{id}")
@@ -93,5 +95,19 @@ public class ItemController {
                                                       @Valid @RequestBody CreateCommentRequest request) {
         return ResponseEntity.status(HttpStatus.CREATED)
                 .body(itemService.addComment(id, principal.id(), request));
+    }
+
+    @PatchMapping("/api/comments/{commentId}")
+    public CommentResponse updateComment(@PathVariable UUID commentId,
+                                         @AuthenticationPrincipal AuthenticatedUser principal,
+                                         @Valid @RequestBody CreateCommentRequest request) {
+        return itemService.updateComment(commentId, principal.id(), request);
+    }
+
+    @DeleteMapping("/api/comments/{commentId}")
+    public ResponseEntity<Void> deleteComment(@PathVariable UUID commentId,
+                                              @AuthenticationPrincipal AuthenticatedUser principal) {
+        itemService.deleteComment(commentId, principal.id());
+        return ResponseEntity.noContent().build();
     }
 }

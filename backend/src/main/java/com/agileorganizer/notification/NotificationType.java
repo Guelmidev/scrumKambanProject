@@ -4,5 +4,7 @@ public enum NotificationType {
     ASSIGNED,
     REVIEW_REQUESTED,
     CHANGES_REQUESTED,
-    INVITATION
+    INVITATION,
+    MENTIONED,
+    DIRECT_MESSAGE
 }

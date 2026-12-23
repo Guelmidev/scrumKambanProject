@@ -50,6 +50,9 @@ public class Project {
     @Column(name = "github_webhook_secret", length = 255)
     private String githubWebhookSecret;
 
+    @Column(name = "chat_webhook_url", columnDefinition = "TEXT")
+    private String chatWebhookUrl;
+
     @Column(name = "logo_url", columnDefinition = "TEXT")
     private String logoUrl;
 
@@ -187,6 +190,14 @@ public class Project {
 
     public void setGithubWebhookSecret(String githubWebhookSecret) {
         this.githubWebhookSecret = githubWebhookSecret;
+    }
+
+    public String getChatWebhookUrl() {
+        return chatWebhookUrl;
+    }
+
+    public void setChatWebhookUrl(String chatWebhookUrl) {
+        this.chatWebhookUrl = chatWebhookUrl;
     }
 
     public String getLogoUrl() {

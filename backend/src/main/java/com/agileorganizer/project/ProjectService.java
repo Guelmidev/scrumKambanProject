@@ -111,6 +111,10 @@ public class ProjectService {
             String trimmed = request.githubWebhookSecret().trim();
             project.setGithubWebhookSecret(trimmed.isEmpty() ? null : trimmed);
         }
+        if (request.chatWebhookUrl() != null) {
+            String trimmed = request.chatWebhookUrl().trim();
+            project.setChatWebhookUrl(trimmed.isEmpty() ? null : trimmed);
+        }
 
         return ProjectResponse.from(projectRepository.save(project), ctx.membership().getRole(), null);
     }

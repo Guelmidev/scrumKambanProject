@@ -12,6 +12,7 @@ import type { BacklogItem, ItemStatus, Project } from '../types/api';
 interface KanbanBoardProps {
   project: Project;
   items: BacklogItem[];
+  compactCards?: boolean;
   onQuickCreate: (title: string, status: ItemStatus) => Promise<void>;
   onTransition: (item: BacklogItem, targetStatus: ItemStatus) => Promise<void>;
   onOpenItem: (itemId: string) => void;
@@ -22,6 +23,7 @@ interface KanbanBoardProps {
 export function KanbanBoard({
   project,
   items,
+  compactCards = true,
   onQuickCreate,
   onTransition,
   onOpenItem,
@@ -180,6 +182,7 @@ export function KanbanBoard({
                     key={item.id}
                     item={item}
                     showStoryPoints={showStoryPoints}
+                    compact={compactCards}
                     isDragging={draggingItem?.id === item.id}
                     onOpen={onOpenItem}
                     onConfirmCommit={onConfirmCommit}

@@ -13,6 +13,7 @@ import {
   KeyRound,
   ListTodo,
   Loader2,
+  MessageCircle,
   PlayCircle,
   Settings,
   UserPlus,
@@ -36,6 +37,7 @@ const MODULE_ICONS: Record<AppModuleKey, ComponentType<{ className?: string }>> 
   backlog: ListTodo,
   sprints: IterationCcw,
   metrics: BarChart3,
+  chat: MessageCircle,
   team: Users,
   settings: Settings,
 };

@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
 import {
   AlertOctagon,
@@ -7,11 +7,13 @@ import {
   KanbanSquare,
   List,
   Loader2,
+  SlidersHorizontal,
   User,
 } from 'lucide-react';
-import { itemApi } from '../api/endpoints';
+import { itemApi, sprintApi } from '../api/endpoints';
 import { useAuth } from '../context/AuthContext';
 import { useWorkspace } from '../context/WorkspaceContext';
+import { useRealtime } from '../hooks/useRealtime';
 import { useToast } from '../components/ToastProvider';
 import { KanbanBoard } from '../components/KanbanBoard';
 import { TaskListView } from '../components/TaskListView';
@@ -21,7 +23,7 @@ import {
   METHODOLOGY_LABELS,
   STATUS_LABELS,
 } from '../utils/methodology';
-import type { BacklogItem, ItemStatus, UpdateItemRequest } from '../types/api';
+import type { BacklogItem, ItemStatus, Sprint, UpdateItemRequest } from '../types/api';
 
 type ViewMode = 'board' | 'list';
 
@@ -32,7 +34,10 @@ export function BoardPage() {
   const [searchParams, setSearchParams] = useSearchParams();
 
   const [viewMode, setViewMode] = useState<ViewMode>('board');
+  const [compactCards, setCompactCards] = useState(true);
+  const [filtersOpen, setFiltersOpen] = useState(false);
   const [items, setItems] = useState<BacklogItem[]>([]);
+  const [activeSprint, setActiveSprint] = useState<Sprint | null>(null);
   const [loading, setLoading] = useState(false);
   const [onlyMine, setOnlyMine] = useState(false);
   const [onlyBlocked, setOnlyBlocked] = useState(false);
@@ -45,40 +50,63 @@ export function BoardPage() {
   );
   const [statusFilter, setStatusFilter] = useState<ItemStatus | 'ALL'>('ALL');
   const [activeItemId, setActiveItemId] = useState<string | null>(() => searchParams.get('item'));
+  const filtersRef = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    const handleOutside = (e: MouseEvent) => {
+      if (filtersRef.current && !filtersRef.current.contains(e.target as Node)) {
+        setFiltersOpen(false);
+      }
+    };
+    document.addEventListener('mousedown', handleOutside);
+    return () => document.removeEventListener('mousedown', handleOutside);
+  }, []);
 
   useEffect(() => {
     const paramItem = searchParams.get('item');
-    if (paramItem) {
-      setActiveItemId(paramItem);
-    }
+    if (paramItem) setActiveItemId(paramItem);
     const paramAssignee = searchParams.get('assigneeId');
-    if (paramAssignee !== null) {
-      setAssigneeFilter(paramAssignee);
-    }
-    if (searchParams.get('filter') === 'commits') {
-      setOnlySuggestedCommits(true);
-    }
+    if (paramAssignee !== null) setAssigneeFilter(paramAssignee);
+    if (searchParams.get('filter') === 'commits') setOnlySuggestedCommits(true);
   }, [searchParams]);
 
-  const loadItems = useCallback(async () => {
+  const loadItems = useCallback(async (silent = false) => {
     if (!selectedProject?.id) {
       setItems([]);
+      setActiveSprint(null);
       return;
     }
-    setLoading(true);
+    if (!silent) setLoading(true);
     try {
-      const data = await itemApi.listItems(selectedProject.id);
+      const [data, sprints] = await Promise.all([
+        itemApi.listItems(selectedProject.id),
+        selectedProject.methodology === 'SCRUM'
+          ? sprintApi.listSprints(selectedProject.id).catch(() => [] as Sprint[])
+          : Promise.resolve([] as Sprint[]),
+      ]);
       setItems(data);
+      setActiveSprint(sprints.find((s) => s.status === 'ACTIVE') ?? null);
     } catch (err) {
-      showError(err, 'No se pudieron cargar las tareas del proyecto.');
+      if (!silent) showError(err, 'No se pudieron cargar las tareas del proyecto.');
     } finally {
-      setLoading(false);
+      if (!silent) setLoading(false);
     }
-  }, [selectedProject?.id, showError]);
+  }, [selectedProject?.id, selectedProject?.methodology, showError]);
 
   useEffect(() => {
-    void loadItems();
+    void loadItems(false);
   }, [loadItems]);
+
+  // Actualización en tiempo real (SSE)
+  const { connected: liveConnected } = useRealtime({
+    enabled: Boolean(selectedProject?.id),
+    projectId: selectedProject?.id ?? null,
+    handlers: {
+      onBoardChanged: () => {
+        void loadItems(true);
+      },
+    },
+  });
 
   const handleCloseDrawer = useCallback(() => {
     setActiveItemId(null);
@@ -89,19 +117,12 @@ export function BoardPage() {
     }
   }, [searchParams, setSearchParams]);
 
-  const handleOpenDrawer = useCallback(
-    (itemId: string) => {
-      setActiveItemId(itemId);
-    },
-    []
-  );
-
   const handleQuickCreate = useCallback(
     async (title: string, status: ItemStatus) => {
       if (!selectedProject) return;
       try {
         const created = await itemApi.createItem(selectedProject.id, { title, status });
-        setItems((prev) => [...prev, created]);
+        setItems((prev) => (prev.some((i) => i.id === created.id) ? prev : [...prev, created]));
         showSuccess(`Tarea ${created.itemKey} creada.`);
       } catch (err) {
         showError(err, 'No se pudo crear la tarea.');
@@ -116,7 +137,6 @@ export function BoardPage() {
       const previousStatus = item.status;
       const previousVersion = item.version;
 
-      // Actualización optimista
       setItems((prev) =>
         prev.map((it) => (it.id === item.id ? { ...it, status: targetStatus } : it))
       );
@@ -139,15 +159,13 @@ export function BoardPage() {
               setItems((prev) => prev.map((it) => (it.id === reverted.id ? reverted : it)));
             } catch (revertErr) {
               showError(revertErr, 'No se pudo deshacer el movimiento.');
-              void loadItems();
+              void loadItems(true);
             }
           },
           5000
         );
-
         return updated;
       } catch (err) {
-        // Rollback inmediato ante error del backend
         setItems((prev) =>
           prev.map((it) =>
             it.id === item.id ? { ...it, status: previousStatus, version: previousVersion } : it
@@ -171,10 +189,6 @@ export function BoardPage() {
     },
     [showError]
   );
-
-  const handleItemChanged = useCallback((updated: BacklogItem) => {
-    setItems((prev) => prev.map((it) => (it.id === updated.id ? updated : it)));
-  }, []);
 
   const handleItemDeleted = useCallback(
     (deleted: BacklogItem) => {
@@ -233,11 +247,30 @@ export function BoardPage() {
       if (q) {
         const matchesTitle = item.title.toLowerCase().includes(q);
         const matchesKey = item.itemKey.toLowerCase().includes(q);
-        if (!matchesTitle && !matchesKey) return false;
+        const matchesDesc = (item.description ?? '').toLowerCase().includes(q);
+        if (!matchesTitle && !matchesKey && !matchesDesc) return false;
       }
       return true;
     });
   }, [items, onlyMine, assigneeFilter, onlyBlocked, onlySuggestedCommits, onlyUnestimated, statusFilter, searchQuery, user]);
+
+  const activeFilterCount =
+    (onlyBlocked ? 1 : 0) +
+    (onlySuggestedCommits ? 1 : 0) +
+    (onlyUnestimated ? 1 : 0) +
+    (assigneeFilter ? 1 : 0) +
+    (statusFilter !== 'ALL' ? 1 : 0);
+
+  const sprintSummary = useMemo(() => {
+    if (!activeSprint) return null;
+    const spItems = items.filter((it) => it.sprintId === activeSprint.id);
+    const doneCount = spItems.filter((it) => it.status === 'DONE').length;
+    const pct = spItems.length > 0 ? Math.round((doneCount / spItems.length) * 100) : 0;
+    const daysLeft = Math.ceil(
+      (new Date(activeSprint.endDate).getTime() - Date.now()) / (1000 * 60 * 60 * 24)
+    );
+    return { doneCount, total: spItems.length, pct, daysLeft };
+  }, [activeSprint, items]);
 
   if (loadingProject) {
     return (
@@ -284,154 +317,221 @@ export function BoardPage() {
   const members = selectedTeam?.members ?? [];
 
   return (
-    <div className="flex flex-1 flex-col px-5 py-5 space-y-4">
-      {/* Cabecera y barra de controles */}
+    <div className="flex flex-1 flex-col px-5 py-4 space-y-3.5">
+      {/* Cabecera minimalista + contexto de sprint activo */}
       <div className="flex flex-wrap items-center justify-between gap-3">
-        <div>
-          <div className="flex items-center gap-2">
-            <h1 className="text-lg font-semibold tracking-tight">{selectedProject.name}</h1>
-            <span className="rounded border border-border-subtle bg-surface px-2 py-0.5 text-[11px] font-medium text-text-secondary">
-              {METHODOLOGY_LABELS[selectedProject.methodology]}
-            </span>
-          </div>
+        <div className="flex flex-wrap items-center gap-2.5 min-w-0">
+          <h1 className="text-base font-semibold tracking-tight">{selectedProject.name}</h1>
+          <span className="rounded border border-border-subtle bg-surface px-2 py-0.5 text-[11px] font-medium text-text-secondary">
+            {METHODOLOGY_LABELS[selectedProject.methodology]}
+          </span>
+          <span
+            title={liveConnected ? 'Sincronizado en tiempo real' : 'Reconectando'}
+            className="inline-flex items-center gap-1.5 text-[11px] text-text-secondary"
+          >
+            <span
+              className={`h-2 w-2 rounded-full ${liveConnected ? 'bg-emerald-500' : 'bg-amber-400'}`}
+            />
+            {liveConnected ? 'En vivo' : 'Offline'}
+          </span>
+
+          {activeSprint && sprintSummary && (
+            <div className="flex items-center gap-2 rounded-full border border-accent/30 bg-accent/5 px-3 py-0.5 text-[11px] text-text-primary tabular-nums">
+              <span className="font-semibold text-accent">{activeSprint.name}</span>
+              <span className="text-text-secondary">
+                {sprintSummary.pct}% ({sprintSummary.doneCount}/{sprintSummary.total})
+              </span>
+              <span className="text-text-secondary">
+                · {sprintSummary.daysLeft >= 0 ? `${sprintSummary.daysLeft}d` : 'vencido'}
+              </span>
+            </div>
+          )}
         </div>
 
-        <div className="inline-flex rounded-md border border-border-subtle bg-surface p-0.5 text-xs">
+        {/* Barra derecha limpia: Mis tareas + Filtros desplegable + Tablero/Lista */}
+        <div className="flex flex-wrap items-center gap-2">
           <button
             type="button"
-            onClick={() => setViewMode('board')}
-            className={`inline-flex items-center gap-1.5 rounded px-2.5 py-1.5 font-medium transition-colors cursor-pointer ${
-              viewMode === 'board'
-                ? 'bg-accent text-white'
-                : 'text-text-secondary hover:text-text-primary'
-            }`}
-          >
-            <KanbanSquare className="h-3.5 w-3.5" />
-            Tablero
-          </button>
-          <button
-            type="button"
-            onClick={() => setViewMode('list')}
-            className={`inline-flex items-center gap-1.5 rounded px-2.5 py-1.5 font-medium transition-colors cursor-pointer ${
-              viewMode === 'list'
-                ? 'bg-accent text-white'
-                : 'text-text-secondary hover:text-text-primary'
-            }`}
-          >
-            <List className="h-3.5 w-3.5" />
-            Vista Lista
-          </button>
-        </div>
-      </div>
-
-      {/* Filtros de 1 clic */}
-      <div className="flex flex-wrap items-center gap-2">
-        <button
-          type="button"
-          onClick={() => setOnlyMine((prev) => !prev)}
-          className={`inline-flex items-center gap-1.5 rounded-md border px-2.5 py-1.5 text-xs font-medium transition-colors cursor-pointer ${
-            onlyMine
-              ? 'border-accent bg-accent/10 text-accent'
-              : 'border-border-subtle bg-surface text-text-secondary hover:text-text-primary'
-          }`}
-        >
-          <User className="h-3.5 w-3.5" />
-          Mis tareas
-        </button>
-
-        <button
-          type="button"
-          onClick={() => setOnlyBlocked((prev) => !prev)}
-          className={`inline-flex items-center gap-1.5 rounded-md border px-2.5 py-1.5 text-xs font-medium transition-colors cursor-pointer ${
-            onlyBlocked
-              ? 'ao-badge-danger'
-              : 'border-border-subtle bg-surface text-text-secondary hover:text-text-primary'
-          }`}
-        >
-          <AlertOctagon className="h-3.5 w-3.5" />
-          Bloqueadas
-        </button>
-
-        <button
-          type="button"
-          onClick={() => setOnlySuggestedCommits((prev) => !prev)}
-          className={`inline-flex items-center gap-1.5 rounded-md border px-2.5 py-1.5 text-xs font-medium transition-colors cursor-pointer ${
-            onlySuggestedCommits
-              ? 'ao-badge-warn'
-              : 'border-border-subtle bg-surface text-text-secondary hover:text-text-primary'
-          }`}
-        >
-          <GitCommitHorizontal className="h-3.5 w-3.5" />
-          Commits pendientes
-        </button>
-
-        {selectedProject.methodology === 'SCRUM' && (
-          <button
-            type="button"
-            onClick={() => setOnlyUnestimated((prev) => !prev)}
+            onClick={() => setOnlyMine((prev) => !prev)}
             className={`inline-flex items-center gap-1.5 rounded-md border px-2.5 py-1.5 text-xs font-medium transition-colors cursor-pointer ${
-              onlyUnestimated
+              onlyMine
                 ? 'border-accent bg-accent/10 text-accent'
                 : 'border-border-subtle bg-surface text-text-secondary hover:text-text-primary'
             }`}
           >
-            <Hash className="h-3.5 w-3.5" />
-            Sin estimar
+            <User className="h-3.5 w-3.5" />
+            Mis tareas
           </button>
-        )}
 
-        <select
-          value={assigneeFilter}
-          onChange={(e) => setAssigneeFilter(e.target.value)}
-          aria-label="Filtrar por miembro"
-          className="rounded-md border border-border-subtle bg-surface px-2.5 py-1.5 text-xs text-text-primary outline-none focus:border-accent cursor-pointer"
-        >
-          <option value="">Todos los miembros</option>
-          {members.map((m) => (
-            <option key={m.userId} value={m.userId}>
-              {m.name}
-            </option>
-          ))}
-        </select>
+          {/* Popover plegable de filtros y densidad */}
+          <div ref={filtersRef} className="relative">
+            <button
+              type="button"
+              onClick={() => setFiltersOpen((prev) => !prev)}
+              className={`inline-flex items-center gap-1.5 rounded-md border px-2.5 py-1.5 text-xs font-medium transition-colors cursor-pointer ${
+                activeFilterCount > 0 || filtersOpen
+                  ? 'border-accent bg-accent/10 text-accent'
+                  : 'border-border-subtle bg-surface text-text-secondary hover:text-text-primary'
+              }`}
+            >
+              <SlidersHorizontal className="h-3.5 w-3.5" />
+              Filtros
+              {activeFilterCount > 0 && (
+                <span className="inline-flex h-4 min-w-[16px] items-center justify-center rounded-full bg-accent px-1 text-[10px] font-semibold text-white tabular-nums">
+                  {activeFilterCount}
+                </span>
+              )}
+            </button>
 
-        <select
-          value={statusFilter}
-          onChange={(e) => setStatusFilter(e.target.value as ItemStatus | 'ALL')}
-          aria-label="Filtrar por estado"
-          className="rounded-md border border-border-subtle bg-surface px-2.5 py-1.5 text-xs text-text-primary outline-none focus:border-accent cursor-pointer"
-        >
-          <option value="ALL">Todos los estados</option>
-          <option value="BACKLOG">{STATUS_LABELS.BACKLOG}</option>
-          {columns.map((st) => (
-            <option key={st} value={st}>
-              {STATUS_LABELS[st]}
-            </option>
-          ))}
-        </select>
+            {filtersOpen && (
+              <div className="ao-popover absolute right-0 z-30 mt-1.5 w-72 rounded-lg border border-border-subtle bg-surface-elevated p-3.5 space-y-3 text-xs ring-1 ring-black/5 dark:ring-white/5">
+                <div className="space-y-1.5">
+                  <p className="text-[10px] font-semibold uppercase tracking-wider text-text-secondary">
+                    Filtros rápidos
+                  </p>
+                  <button
+                    type="button"
+                    onClick={() => setOnlyBlocked((prev) => !prev)}
+                    className={`flex w-full items-center gap-2 rounded-md border px-2.5 py-1.5 text-left font-medium cursor-pointer ${
+                      onlyBlocked ? 'ao-badge-danger' : 'border-border-subtle bg-app text-text-primary'
+                    }`}
+                  >
+                    <AlertOctagon className="h-3.5 w-3.5" />
+                    Solo bloqueadas
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setOnlySuggestedCommits((prev) => !prev)}
+                    className={`flex w-full items-center gap-2 rounded-md border px-2.5 py-1.5 text-left font-medium cursor-pointer ${
+                      onlySuggestedCommits ? 'ao-badge-warn' : 'border-border-subtle bg-app text-text-primary'
+                    }`}
+                  >
+                    <GitCommitHorizontal className="h-3.5 w-3.5" />
+                    Commits por confirmar
+                  </button>
+                  {selectedProject.methodology === 'SCRUM' && (
+                    <button
+                      type="button"
+                      onClick={() => setOnlyUnestimated((prev) => !prev)}
+                      className={`flex w-full items-center gap-2 rounded-md border px-2.5 py-1.5 text-left font-medium cursor-pointer ${
+                        onlyUnestimated
+                          ? 'border-accent bg-accent/10 text-accent'
+                          : 'border-border-subtle bg-app text-text-primary'
+                      }`}
+                    >
+                      <Hash className="h-3.5 w-3.5" />
+                      Sin estimar
+                    </button>
+                  )}
+                </div>
 
-        {(onlyMine || onlyBlocked || onlySuggestedCommits || onlyUnestimated || assigneeFilter || statusFilter !== 'ALL') && (
-          <button
-            type="button"
-            onClick={() => {
-              setOnlyMine(false);
-              setOnlyBlocked(false);
-              setOnlySuggestedCommits(false);
-              setOnlyUnestimated(false);
-              setAssigneeFilter('');
-              setStatusFilter('ALL');
-            }}
-            className="text-xs font-medium text-accent hover:underline cursor-pointer"
-          >
-            Limpiar filtros
-          </button>
-        )}
+                <div className="space-y-2 border-t border-border-subtle pt-2.5">
+                  <select
+                    value={assigneeFilter}
+                    onChange={(e) => setAssigneeFilter(e.target.value)}
+                    aria-label="Filtrar por miembro"
+                    className="w-full rounded-md border border-border-subtle bg-app px-2.5 py-1.5 text-xs text-text-primary outline-none"
+                  >
+                    <option value="">Todos los miembros</option>
+                    {members.map((m) => (
+                      <option key={m.userId} value={m.userId}>
+                        {m.name}
+                      </option>
+                    ))}
+                  </select>
 
-        {loading && (
-          <span className="ml-auto inline-flex items-center gap-1.5 text-xs text-text-secondary">
-            <Loader2 className="h-3.5 w-3.5 animate-spin" />
-            Actualizando…
-          </span>
-        )}
+                  <select
+                    value={statusFilter}
+                    onChange={(e) => setStatusFilter(e.target.value as ItemStatus | 'ALL')}
+                    aria-label="Filtrar por estado"
+                    className="w-full rounded-md border border-border-subtle bg-app px-2.5 py-1.5 text-xs text-text-primary outline-none"
+                  >
+                    <option value="ALL">Todos los estados</option>
+                    <option value="BACKLOG">{STATUS_LABELS.BACKLOG}</option>
+                    {columns.map((st) => (
+                      <option key={st} value={st}>
+                        {STATUS_LABELS[st]}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+
+                {viewMode === 'board' && (
+                  <div className="border-t border-border-subtle pt-2.5">
+                    <p className="mb-1.5 text-[10px] font-semibold uppercase tracking-wider text-text-secondary">
+                      Tarjetas del tablero
+                    </p>
+                    <div className="grid grid-cols-2 gap-1 rounded-md border border-border-subtle bg-app p-0.5 text-[11px]">
+                      <button
+                        type="button"
+                        onClick={() => setCompactCards(true)}
+                        className={`rounded py-1 font-medium cursor-pointer ${
+                          compactCards ? 'bg-surface text-text-primary' : 'text-text-secondary'
+                        }`}
+                      >
+                        Compacta
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setCompactCards(false)}
+                        className={`rounded py-1 font-medium cursor-pointer ${
+                          !compactCards ? 'bg-surface text-text-primary' : 'text-text-secondary'
+                        }`}
+                      >
+                        Detallada
+                      </button>
+                    </div>
+                  </div>
+                )}
+
+                {activeFilterCount > 0 && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setOnlyBlocked(false);
+                      setOnlySuggestedCommits(false);
+                      setOnlyUnestimated(false);
+                      setAssigneeFilter('');
+                      setStatusFilter('ALL');
+                    }}
+                    className="w-full text-center text-[11px] font-medium text-accent hover:underline cursor-pointer"
+                  >
+                    Limpiar filtros
+                  </button>
+                )}
+              </div>
+            )}
+          </div>
+
+          <div className="inline-flex rounded-md border border-border-subtle bg-surface p-0.5 text-xs">
+            <button
+              type="button"
+              onClick={() => setViewMode('board')}
+              className={`inline-flex items-center gap-1.5 rounded px-2.5 py-1.5 font-medium transition-colors cursor-pointer ${
+                viewMode === 'board'
+                  ? 'bg-accent text-white'
+                  : 'text-text-secondary hover:text-text-primary'
+              }`}
+            >
+              <KanbanSquare className="h-3.5 w-3.5" />
+              Tablero
+            </button>
+            <button
+              type="button"
+              onClick={() => setViewMode('list')}
+              className={`inline-flex items-center gap-1.5 rounded px-2.5 py-1.5 font-medium transition-colors cursor-pointer ${
+                viewMode === 'list'
+                  ? 'bg-accent text-white'
+                  : 'text-text-secondary hover:text-text-primary'
+              }`}
+            >
+              <List className="h-3.5 w-3.5" />
+              Lista
+            </button>
+          </div>
+
+          {loading && <Loader2 className="h-3.5 w-3.5 animate-spin text-text-secondary" />}
+        </div>
       </div>
 
       {/* Vista principal */}
@@ -439,11 +539,12 @@ export function BoardPage() {
         <KanbanBoard
           project={selectedProject}
           items={filteredItems}
+          compactCards={compactCards}
           onQuickCreate={handleQuickCreate}
           onTransition={async (item, target) => {
             await handleTransition(item, target);
           }}
-          onOpenItem={handleOpenDrawer}
+          onOpenItem={setActiveItemId}
           onConfirmCommit={handleConfirmCommit}
           onDismissCommit={handleDismissCommit}
         />
@@ -456,17 +557,18 @@ export function BoardPage() {
           onTransition={async (item, target) => {
             await handleTransition(item, target);
           }}
-          onOpenItem={handleOpenDrawer}
+          onOpenItem={setActiveItemId}
         />
       )}
 
-      {/* Drawer lateral de detalle */}
       <TaskDetailDrawer
         itemId={activeItemId}
         project={selectedProject}
         members={members}
         onClose={handleCloseDrawer}
-        onItemChanged={handleItemChanged}
+        onItemChanged={(updated) =>
+          setItems((prev) => prev.map((it) => (it.id === updated.id ? updated : it)))
+        }
         onItemDeleted={handleItemDeleted}
         onTransition={handleTransition}
       />

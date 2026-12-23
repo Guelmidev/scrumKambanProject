@@ -1,0 +1,37 @@
+package com.agileorganizer.chat;
+
+import org.springframework.data.domain.Pageable;
+import org.springframework.data.jpa.repository.JpaRepository;
+import org.springframework.data.jpa.repository.Query;
+import org.springframework.data.repository.query.Param;
+
+import java.util.List;
+import java.util.UUID;
+
+public interface ChatMessageRepository extends JpaRepository<ChatMessage, UUID> {
+
+    @Query("""
+            SELECT m FROM ChatMessage m
+            JOIN FETCH m.sender
+            WHERE m.team.id = :teamId AND m.channelType = com.agileorganizer.chat.ChatChannelType.TEAM
+            ORDER BY m.createdAt DESC
+            """)
+    List<ChatMessage> findTeamChannelMessages(@Param("teamId") UUID teamId, Pageable pageable);
+
+    @Query("""
+            SELECT m FROM ChatMessage m
+            JOIN FETCH m.sender
+            LEFT JOIN FETCH m.recipient
+            WHERE m.team.id = :teamId
+              AND m.channelType = com.agileorganizer.chat.ChatChannelType.DM
+              AND (
+                    (m.sender.id = :userA AND m.recipient.id = :userB)
+                 OR (m.sender.id = :userB AND m.recipient.id = :userA)
+              )
+            ORDER BY m.createdAt DESC
+            """)
+    List<ChatMessage> findDirectMessages(@Param("teamId") UUID teamId,
+                                         @Param("userA") UUID userA,
+                                         @Param("userB") UUID userB,
+                                         Pageable pageable);
+}
