@@ -6,6 +6,7 @@ import {
   ChevronDown,
   FolderKanban,
   FolderPlus,
+  Inbox,
   Kanban,
   KeyRound,
   LayoutGrid,
@@ -25,13 +26,15 @@ import {
 import { useAuth } from '../context/AuthContext';
 import { useWorkspace } from '../context/WorkspaceContext';
 import { useTheme } from '../hooks/useTheme';
+import { useI18n } from '../i18n/I18nContext';
 import { useRealtime } from '../hooks/useRealtime';
 import { chatApi } from '../api/endpoints';
 import { useToast } from './ToastProvider';
 import { CreateTeamProjectModal } from './CreateTeamProjectModal';
 import { NotificationBell } from './NotificationBell';
+import { LanguageSelector } from './LanguageSelector';
 import { Avatar } from './Avatar';
-import { getVisibleModules, METHODOLOGY_LABELS, ROLE_LABELS, type AppModuleKey } from '../utils/methodology';
+import { getRoleLabel, getVisibleModules, METHODOLOGY_LABELS, type AppModuleKey } from '../utils/methodology';
 
 const MODULE_NAV_META: Record<AppModuleKey, { label: string; to: string; icon: typeof Kanban }> = {
   board: { label: 'Tablero', to: '/board', icon: Kanban },
@@ -59,6 +62,7 @@ export function AppShell() {
     openModal,
   } = useWorkspace();
   const { isDark, toggleTheme } = useTheme();
+  const { t } = useI18n();
   const { showSuccess, showError } = useToast();
   const navigate = useNavigate();
   const location = useLocation();
@@ -193,7 +197,7 @@ export function AppShell() {
         {/* 1. Botón cuadrícula 9 puntos (Home /) */}
         <Link
           to="/"
-          aria-label="Ir al inicio (App Switcher)"
+          aria-label={t('shell.goHomeAria')}
           title="Inicio"
           className="inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-md text-text-secondary transition-colors hover:bg-app hover:text-accent"
         >
@@ -230,7 +234,7 @@ export function AppShell() {
             <div className="ao-popover absolute left-0 mt-1.5 w-72 rounded-lg border border-border-subtle bg-surface-elevated p-2 ring-1 ring-black/5 dark:ring-white/5">
               {teams.length === 0 ? (
                 <p className="px-2 py-2 text-xs text-text-secondary">
-                  Aún no perteneces a ningún equipo.
+                  {t('shell.noTeams')}
                 </p>
               ) : (
                 <div className="max-h-72 space-y-2 overflow-y-auto">
@@ -252,13 +256,13 @@ export function AppShell() {
                       >
                         <span className="truncate">{team.name}</span>
                         <span className="text-[10px] font-normal">
-                          {ROLE_LABELS[team.myRole]}
+                          {getRoleLabel(team.myRole)}
                         </span>
                       </button>
 
                       {team.projects.length === 0 ? (
                         <div className="px-2 py-1 text-[11px] text-text-secondary">
-                          Sin proyectos en este equipo.
+                          {t('shell.noProjects')}
                         </div>
                       ) : (
                         team.projects.map((proj) => {
@@ -312,7 +316,7 @@ export function AppShell() {
                   className="flex w-full items-center gap-2 rounded-md px-2.5 py-1.5 text-left text-xs font-medium text-text-primary hover:bg-app cursor-pointer"
                 >
                   <UserPlus className="h-3.5 w-3.5 text-text-secondary" />
-                  Nuevo equipo
+                  {t('shell.newTeam')}
                 </button>
                 <button
                   type="button"
@@ -324,7 +328,7 @@ export function AppShell() {
                   className="flex w-full items-center gap-2 rounded-md px-2.5 py-1.5 text-left text-xs font-medium text-text-primary hover:bg-app disabled:opacity-40 cursor-pointer"
                 >
                   <FolderPlus className="h-3.5 w-3.5 text-text-secondary" />
-                  Nuevo proyecto
+                  {t('shell.newProject')}
                 </button>
                 <button
                   type="button"
@@ -335,7 +339,7 @@ export function AppShell() {
                   className="flex w-full items-center gap-2 rounded-md px-2.5 py-1.5 text-left text-xs font-medium text-text-primary hover:bg-app cursor-pointer"
                 >
                   <KeyRound className="h-3.5 w-3.5 text-text-secondary" />
-                  Unirse con código
+                  {t('shell.joinWithCode')}
                 </button>
               </div>
             </div>
@@ -346,6 +350,17 @@ export function AppShell() {
         {selectedTeam && (
           <div className="hidden items-center gap-1 rounded-md border border-border-subtle bg-app p-0.5 lg:flex shrink-0">
             <NavLink
+              to="/my-work"
+              className={({ isActive }) =>
+                `inline-flex items-center gap-1.5 rounded px-2.5 py-1 text-xs font-medium transition-colors ${
+                  isActive ? 'bg-surface text-accent shadow-xs' : 'text-text-secondary hover:text-text-primary'
+                }`
+              }
+            >
+              <Inbox className="h-3.5 w-3.5" />
+              {t('nav.myWork')}
+            </NavLink>
+            <NavLink
               to="/projects"
               className={({ isActive }) =>
                 `inline-flex items-center gap-1.5 rounded px-2.5 py-1 text-xs font-medium transition-colors ${
@@ -354,7 +369,7 @@ export function AppShell() {
               }
             >
               <FolderKanban className="h-3.5 w-3.5" />
-              Proyectos
+              {t('nav.projects')}
             </NavLink>
             <NavLink
               to="/team"
@@ -365,7 +380,7 @@ export function AppShell() {
               }
             >
               <Users className="h-3.5 w-3.5" />
-              Equipo
+              {t('nav.team')}
             </NavLink>
             <NavLink
               to="/chat"
@@ -376,7 +391,7 @@ export function AppShell() {
               }
             >
               <MessageCircle className="h-3.5 w-3.5" />
-              Chat
+              {t('nav.chat')}
               {chatUnread > 0 && (
                 <span className="ml-0.5 inline-flex h-4 min-w-[16px] items-center justify-center rounded-full bg-red-600 px-1 text-[10px] font-semibold leading-none text-white tabular-nums">
                   {chatUnread > 99 ? '99+' : chatUnread}
@@ -398,8 +413,8 @@ export function AppShell() {
                 navigate('/board');
               }
             }}
-            placeholder="Buscar tareas por título o clave…"
-            aria-label="Buscar tareas"
+            placeholder={t('shell.searchPlaceholder')}
+            aria-label={t('shell.searchLabel')}
             className="h-9 w-full rounded-md border border-border-subtle bg-app pl-8 pr-8 text-sm text-text-primary outline-none transition-colors focus:border-accent"
           />
           {searchQuery && (
@@ -425,6 +440,9 @@ export function AppShell() {
             {mobileSearchOpen ? <X className="h-4 w-4" /> : <Search className="h-4 w-4" />}
           </button>
 
+          {/* Selector de idioma (ES / EN / FR) */}
+          <LanguageSelector />
+
           {/* 4. Campanita de notificaciones */}
           <NotificationBell />
 
@@ -432,8 +450,8 @@ export function AppShell() {
           <button
             type="button"
             onClick={() => toggleTheme(Boolean(user))}
-            aria-label={isDark ? 'Cambiar a tema claro' : 'Cambiar a tema oscuro'}
-            title={isDark ? 'Cambiar a tema claro' : 'Cambiar a tema oscuro'}
+            aria-label={isDark ? t('theme.toLight') : t('theme.toDark')}
+            title={isDark ? t('theme.toLight') : t('theme.toDark')}
             className="inline-flex h-9 w-9 items-center justify-center rounded-md border border-border-subtle bg-surface text-text-secondary transition-colors hover:text-text-primary cursor-pointer"
           >
             {isDark ? <Sun className="h-4 w-4" /> : <Moon className="h-4 w-4" />}
@@ -444,7 +462,7 @@ export function AppShell() {
             <button
               type="button"
               onClick={() => setProfileOpen((prev) => !prev)}
-              aria-label="Menú de perfil"
+              aria-label={t('shell.profileMenuAria')}
               className="inline-flex h-9 items-center gap-2 rounded-md border border-border-subtle bg-surface px-2 text-sm transition-colors hover:border-text-secondary cursor-pointer"
             >
               <Avatar name={user?.name} src={user?.avatarUrl} size="sm" />
@@ -460,7 +478,7 @@ export function AppShell() {
                   <p className="truncate text-xs text-text-secondary">{user.email}</p>
                   {selectedTeam && (
                     <span className="mt-2 inline-block rounded border border-border-subtle bg-app px-2 py-0.5 text-[11px] font-medium text-text-secondary">
-                      Rol en {selectedTeam.name}: {ROLE_LABELS[selectedTeam.myRole]}
+                      {t('shell.roleInTeam', { team: selectedTeam.name, role: getRoleLabel(selectedTeam.myRole) })}
                     </span>
                   )}
                 </div>
@@ -470,7 +488,7 @@ export function AppShell() {
                     htmlFor="profile-github"
                     className="block text-xs font-medium text-text-secondary"
                   >
-                    Usuario de GitHub
+                    {t('shell.githubUsername')}
                   </label>
                   <div className="flex gap-2">
                     <input
@@ -478,7 +496,7 @@ export function AppShell() {
                       type="text"
                       value={githubInput}
                       onChange={(e) => setGithubInput(e.target.value)}
-                      placeholder="ej. ana-dev"
+                      placeholder={t('shell.githubPlaceholder')}
                       className="min-w-0 flex-1 rounded-md border border-border-subtle bg-app px-2.5 py-1.5 text-xs text-text-primary outline-none focus:border-accent"
                     />
                     <button
@@ -486,7 +504,7 @@ export function AppShell() {
                       disabled={savingGithub}
                       className="inline-flex shrink-0 items-center justify-center rounded-md bg-accent px-2.5 py-1.5 text-xs font-medium text-white hover:bg-accent-hover disabled:opacity-60 cursor-pointer"
                     >
-                      {savingGithub ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : 'Guardar'}
+                      {savingGithub ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : t('common.save')}
                     </button>
                   </div>
                 </form>
@@ -500,7 +518,7 @@ export function AppShell() {
                   className="mt-4 flex w-full items-center gap-2 rounded-md border border-border-subtle px-3 py-2 text-xs font-medium text-text-primary transition-colors hover:bg-app cursor-pointer"
                 >
                   <LogOut className="h-3.5 w-3.5 text-text-secondary" />
-                  Cerrar sesión
+                  {t('shell.logout')}
                 </button>
               </div>
             )}
@@ -546,9 +564,20 @@ export function AppShell() {
       {/* Nivel EQUIPO móvil / tablet (< lg) */}
       {selectedTeam && (
         <nav
-          aria-label="Navegación de equipo"
+          aria-label={t('shell.teamNavLabel')}
           className="no-print flex h-10 items-center gap-1 overflow-x-auto border-b border-border-subtle bg-app/70 px-4 lg:hidden"
         >
+          <NavLink
+            to="/my-work"
+            className={({ isActive }) =>
+              `inline-flex shrink-0 items-center gap-1.5 rounded-md px-2.5 py-1 text-xs font-medium transition-colors ${
+                isActive ? 'bg-surface text-accent shadow-xs' : 'text-text-secondary hover:text-text-primary'
+              }`
+            }
+          >
+            <Inbox className="h-3.5 w-3.5" />
+            {t('nav.myWork')}
+          </NavLink>
           <NavLink
             to="/projects"
             className={({ isActive }) =>
@@ -558,7 +587,7 @@ export function AppShell() {
             }
           >
             <FolderKanban className="h-3.5 w-3.5" />
-            Proyectos
+            {t('nav.projects')}
           </NavLink>
           <NavLink
             to="/team"
@@ -569,7 +598,7 @@ export function AppShell() {
             }
           >
             <Users className="h-3.5 w-3.5" />
-            Equipo
+            {t('nav.team')}
           </NavLink>
           <NavLink
             to="/chat"
@@ -580,7 +609,7 @@ export function AppShell() {
             }
           >
             <MessageCircle className="h-3.5 w-3.5" />
-            Chat
+            {t('nav.chat')}
             {chatUnread > 0 && (
               <span className="ml-0.5 inline-flex h-4 min-w-[16px] items-center justify-center rounded-full bg-red-600 px-1 text-[10px] font-semibold leading-none text-white tabular-nums">
                 {chatUnread > 99 ? '99+' : chatUnread}
@@ -593,7 +622,7 @@ export function AppShell() {
       {/* Sub-barra contextual de módulos (estilo Odoo) */}
       {showContextualNav && (
         <nav
-          aria-label="Navegación de módulos del proyecto"
+          aria-label={t('shell.modulesNavLabel')}
           className="no-print flex h-10 items-center gap-1 overflow-x-auto border-b border-border-subtle bg-surface px-4"
         >
           {visibleModules.map((mod) => {
@@ -604,7 +633,7 @@ export function AppShell() {
               mod.key === 'chat' && selectedProject
                 ? `/chat?project=${selectedProject.id}`
                 : meta.to;
-            const label = mod.key === 'chat' ? 'Chat del proyecto' : meta.label;
+            const label = mod.key === 'chat' ? t('nav.projectChat') : mod.label;
             return (
               <NavLink
                 key={mod.key}

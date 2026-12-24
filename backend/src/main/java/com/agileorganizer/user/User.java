@@ -36,6 +36,9 @@ public class User {
     @Column(name = "theme_preference", nullable = false, length = 20)
     private ThemePreference themePreference = ThemePreference.SYSTEM;
 
+    @Column(name = "calendar_feed_token", length = 64, unique = true)
+    private String calendarFeedToken;
+
     @Column(name = "created_at", nullable = false)
     private Instant createdAt;
 
@@ -114,6 +117,14 @@ public class User {
 
     public void setThemePreference(ThemePreference themePreference) {
         this.themePreference = themePreference;
+    }
+
+    public String getCalendarFeedToken() {
+        return calendarFeedToken;
+    }
+
+    public void setCalendarFeedToken(String calendarFeedToken) {
+        this.calendarFeedToken = calendarFeedToken;
     }
 
     public Instant getCreatedAt() {

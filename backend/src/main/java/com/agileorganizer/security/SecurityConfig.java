@@ -59,6 +59,7 @@ public class SecurityConfig {
                                 "/api/health",
                                 "/api/auth/**",
                                 "/api/webhooks/github/**",
+                                "/api/calendar/ical/**",
                                 "/oauth2/**",
                                 "/login/oauth2/**"
                         ).permitAll()

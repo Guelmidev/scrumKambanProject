@@ -335,9 +335,9 @@ export interface BacklogItem {
   coverUrl: string | null;
   attachmentCount: number;
   attachments: Attachment[];
-  blockedBy?: ItemDependencySummary[];
-  blocks?: ItemDependencySummary[];
-  openBlockerCount?: number;
+  blockedBy: ItemDependencySummary[];
+  blocks: ItemDependencySummary[];
+  openBlockerCount: number;
 }
 
 export interface CreateItemRequest {
@@ -401,6 +401,8 @@ export interface ItemFilterParams {
   blocked?: boolean;
   q?: string;
   sprintId?: string;
+  page?: number;
+  size?: number;
 }
 
 export interface CreateInvitationRequest {
@@ -603,4 +605,68 @@ export interface DailyStandupResponse {
   today: StandupItemSummary[];
   blockers: StandupItemSummary[];
   markdown: string;
+}
+
+export interface MyWorkItemSummary {
+  id: string;
+  projectId: string;
+  projectName: string;
+  projectKey: string;
+  teamId: string;
+  teamName: string;
+  itemKey: string;
+  title: string;
+  type: ItemType;
+  status: ItemStatus;
+  priority: Priority;
+  storyPoints: number | null;
+  isBlocked: boolean;
+  blockReason: string | null;
+  scheduledEnd: string | null;
+  statusChangedAt: string | null;
+  assigneeName: string | null;
+  blockingCount: number;
+}
+
+export interface MyWorkResponse {
+  overdueAndDueToday: MyWorkItemSummary[];
+  inProgress: MyWorkItemSummary[];
+  awaitingMyReview: MyWorkItemSummary[];
+  blockingOthers: MyWorkItemSummary[];
+  assignedUpNext: MyWorkItemSummary[];
+  unreadNotificationsCount: number;
+}
+
+export interface HealthSignal {
+  severity: 'CRITICAL' | 'WARN' | 'INFO';
+  code: string;
+  title: string;
+  detail: string;
+  count: number;
+}
+
+export interface AgingItemSummary {
+  itemId: string;
+  itemKey: string;
+  title: string;
+  status: ItemStatus;
+  assigneeName: string | null;
+  ageDays: number;
+}
+
+export interface ProjectHealth {
+  projectId: string;
+  status: 'HEALTHY' | 'AT_RISK' | 'CRITICAL';
+  score: number;
+  agingWipCount: number;
+  blockedCount: number;
+  scopeCreepPoints: number;
+  activeSprintName: string | null;
+  signals: HealthSignal[];
+  agingItems: AgingItemSummary[];
+}
+
+export interface CalendarFeedToken {
+  token: string;
+  feedPath: string;
 }

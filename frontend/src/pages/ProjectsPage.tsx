@@ -13,6 +13,7 @@ import {
 import { itemApi, projectApi } from '../api/endpoints';
 import { useWorkspace } from '../context/WorkspaceContext';
 import { useToast } from '../components/ToastProvider';
+import { useI18n } from '../i18n/I18nContext';
 import { Avatar } from '../components/Avatar';
 import { canManageItems, METHODOLOGY_LABELS } from '../utils/methodology';
 import type { BacklogItem, ProjectSummary } from '../types/api';
@@ -29,6 +30,7 @@ interface ProjectStats {
 export function ProjectsPage() {
   const { selectedTeam, selectedProjectId, selectProject, refreshTeams, openModal } = useWorkspace();
   const { showError, showSuccess } = useToast();
+  const { t } = useI18n();
   const navigate = useNavigate();
 
   const [statsByProject, setStatsByProject] = useState<Record<string, ProjectStats>>({});
@@ -148,7 +150,7 @@ export function ProjectsPage() {
         <div>
           <div className="flex items-center gap-2">
             <FolderKanban className="h-5 w-5 text-accent" />
-            <h1 className="text-lg font-semibold tracking-tight">Proyectos de {selectedTeam.name}</h1>
+            <h1 className="text-lg font-semibold tracking-tight">{t('projects.title')} · {selectedTeam.name}</h1>
           </div>
           <p className="mt-1 text-xs text-text-secondary">
             {selectedTeam.projects.length} proyecto{selectedTeam.projects.length === 1 ? '' : 's'} ·{' '}

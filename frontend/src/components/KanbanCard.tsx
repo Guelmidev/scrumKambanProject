@@ -11,7 +11,8 @@ import {
   X,
 } from 'lucide-react';
 import { Avatar } from './Avatar';
-import { TYPE_LABELS } from '../utils/methodology';
+import { useI18n } from '../i18n/I18nContext';
+import { getTypeLabel } from '../utils/methodology';
 import type { BacklogItem, ItemType } from '../types/api';
 
 interface KanbanCardProps {
@@ -52,6 +53,7 @@ export function KanbanCard({
   onDragStart,
   onDragEnd,
 }: KanbanCardProps) {
+  const { t } = useI18n();
   const [commitBusy, setCommitBusy] = useState(false);
   const ageDays = getAgeDays(item);
   const isCritical = !item.isBlocked && item.priority === 'CRITICAL';
@@ -196,7 +198,7 @@ export function KanbanCard({
                     onClick={(e) => e.stopPropagation()}
                     className="inline-flex items-center gap-0.5 rounded border border-border-subtle bg-app px-1.5 py-0.5 text-[10px] font-medium text-text-primary transition-colors hover:border-accent hover:text-accent"
                   >
-                    Ver código
+                    {t('board.viewCode')}
                     <ExternalLink className="h-2.5 w-2.5 shrink-0 opacity-70" />
                   </a>
                 )}
@@ -213,7 +215,7 @@ export function KanbanCard({
               {item.assigneeName ? (
                 <Avatar name={item.assigneeName} size="xs" />
               ) : (
-                <span className="h-5 w-5 rounded-full border border-dashed border-border-subtle" title="Sin asignar" />
+                <span className="h-5 w-5 rounded-full border border-dashed border-border-subtle" title={t('board.unassigned')} />
               )}
             </div>
           </>
@@ -241,7 +243,7 @@ export function KanbanCard({
                     TYPE_BADGE_CLASSES[item.type]
                   }`}
                 >
-                  {TYPE_LABELS[item.type]}
+                  {getTypeLabel(item.type)}
                 </span>
               </div>
             </div>
@@ -274,7 +276,7 @@ export function KanbanCard({
                     onClick={(e) => e.stopPropagation()}
                     className="inline-flex items-center gap-1 rounded border border-border-subtle bg-app px-2 py-0.5 text-[11px] font-medium text-text-primary transition-colors hover:border-accent hover:text-accent"
                   >
-                    <span>Ver código</span>
+                    <span>{t('board.viewCode')}</span>
                     <ExternalLink className="h-2.5 w-2.5 shrink-0 opacity-70" />
                   </a>
                 )}

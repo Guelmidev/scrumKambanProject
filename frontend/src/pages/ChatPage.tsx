@@ -17,15 +17,17 @@ import { useAuth } from '../context/AuthContext';
 import { useWorkspace } from '../context/WorkspaceContext';
 import { useRealtime } from '../hooks/useRealtime';
 import { useToast } from '../components/ToastProvider';
+import { useI18n } from '../i18n/I18nContext';
 import { Avatar } from '../components/Avatar';
 import { RichMarkdown } from '../components/RichMarkdown';
-import { canManageItems, formatLocalDateTime, ROLE_LABELS } from '../utils/methodology';
+import { canManageItems, formatLocalDateTime, getRoleLabel } from '../utils/methodology';
 import type { ChatChannel, ChatChannelType, ChatMessage } from '../types/api';
 
 export function ChatPage() {
   const { user } = useAuth();
   const { selectedTeam, openModal } = useWorkspace();
   const { showError, showSuccess } = useToast();
+  const { t } = useI18n();
   const [searchParams, setSearchParams] = useSearchParams();
 
   const [channelType, setChannelType] = useState<ChatChannelType>('TEAM');
@@ -249,13 +251,13 @@ export function ChatPage() {
     } catch (err) {
       if (reqId !== loadReqIdRef.current) return;
       setMessages([]);
-      showError(err, 'No se pudieron cargar los mensajes.');
+      showError(err, t('chat.loadError'));
     } finally {
       if (reqId === loadReqIdRef.current) {
         setLoading(false);
       }
     }
-  }, [selectedTeam?.id, channelType, peerId, projectId, customChannelId, showError, markActiveScopeRead]);
+  }, [selectedTeam?.id, channelType, peerId, projectId, customChannelId, showError, markActiveScopeRead, t]);
 
   useEffect(() => {
     void loadMessages();
@@ -347,7 +349,7 @@ export function ChatPage() {
       scrollToBottom();
       window.dispatchEvent(new CustomEvent('ao:chat-unread-changed'));
     } catch (err) {
-      showError(err, 'No se pudo enviar el mensaje.');
+      showError(err, t('chat.sendError'));
     } finally {
       setSending(false);
     }
@@ -358,7 +360,7 @@ export function ChatPage() {
       await chatApi.deleteMessage(messageId);
       setMessages((prev) => prev.filter((m) => m.id !== messageId));
     } catch (err) {
-      showError(err, 'No se pudo eliminar el mensaje.');
+      showError(err, t('chat.deleteMsgError'));
     }
   };
 
@@ -380,25 +382,25 @@ export function ChatPage() {
       setNewChPrivate(false);
       setNewChMembers([]);
       setSearchParams({ channelId: created.id });
-      showSuccess(`Canal #${created.name} creado.`);
+      showSuccess(t('chat.channelCreated', { name: created.name }));
     } catch (err) {
-      showError(err, 'No se pudo crear el canal.');
+      showError(err, t('chat.createChannelError'));
     } finally {
       setCreatingCh(false);
     }
   };
 
   const handleDeleteChannel = async (ch: ChatChannel) => {
-    if (!window.confirm(`¿Eliminar el canal #${ch.name} y todos sus mensajes?`)) return;
+    if (!window.confirm(t('chat.deleteChannelConfirm', { name: ch.name }))) return;
     try {
       await chatApi.deleteChannel(ch.id);
       setCustomChannels((prev) => prev.filter((c) => c.id !== ch.id));
       if (customChannelId === ch.id) {
         setSearchParams({});
       }
-      showSuccess(`Canal #${ch.name} eliminado.`);
+      showSuccess(t('chat.channelDeleted', { name: ch.name }));
     } catch (err) {
-      showError(err, 'No se pudo eliminar el canal.');
+      showError(err, t('chat.deleteChannelError'));
     }
   };
 
@@ -411,16 +413,16 @@ export function ChatPage() {
     return (
       <div className="flex flex-1 items-center justify-center p-6">
         <div className="w-full max-w-md rounded-lg border border-border-subtle bg-surface p-6 text-center">
-          <h1 className="text-base font-semibold">Únete o crea un equipo</h1>
+          <h1 className="text-base font-semibold">{t('chat.noTeamTitle')}</h1>
           <p className="mt-2 text-sm text-text-secondary">
-            Necesitas un equipo para usar los canales y mensajes privados.
+            {t('chat.noTeamSubtitle')}
           </p>
           <button
             type="button"
             onClick={() => openModal('team')}
             className="mt-4 rounded-md bg-accent px-4 py-2 text-xs font-medium text-white hover:bg-accent-hover cursor-pointer"
           >
-            Crear equipo
+            {t('chat.createTeam')}
           </button>
         </div>
       </div>
@@ -437,7 +439,7 @@ export function ChatPage() {
               <p className="truncate text-sm font-semibold text-text-primary">{selectedTeam.name}</p>
               <p className="flex items-center gap-1.5 text-[11px] text-text-secondary">
                 <span className={`h-2 w-2 rounded-full ${connected ? 'bg-emerald-500' : 'bg-amber-400'}`} />
-                {connected ? 'En vivo' : 'Conectando…'}
+                {connected ? t('chat.live') : t('chat.connecting')}
               </p>
             </div>
           </div>
@@ -447,13 +449,13 @@ export function ChatPage() {
             <div>
               <div className="flex items-center justify-between px-2 pb-1">
                 <p className="text-[10px] font-semibold uppercase tracking-wider text-text-secondary">
-                  Equipo
+                  {t('chat.sectionTeam')}
                 </p>
                 {canManageChannels && (
                   <button
                     type="button"
                     onClick={() => setCreateOpen(true)}
-                    title="Crear canal (público o privado)"
+                    title={t('chat.createChannelTooltip')}
                     className="rounded p-0.5 text-text-secondary hover:bg-surface hover:text-accent cursor-pointer"
                   >
                     <Plus className="h-3.5 w-3.5" />
@@ -507,7 +509,7 @@ export function ChatPage() {
                       <button
                         type="button"
                         onClick={() => void handleDeleteChannel(ch)}
-                        title="Eliminar canal"
+                        title={t('chat.deleteChannelTooltip')}
                         className="opacity-100 sm:opacity-0 sm:group-hover:opacity-100 focus:opacity-100 rounded p-1 text-text-secondary hover:text-red-500 cursor-pointer"
                       >
                         <Trash2 className="h-3 w-3" />
@@ -521,10 +523,10 @@ export function ChatPage() {
             {/* Bloque 2: Proyectos */}
             <div>
               <p className="px-2 pb-1 text-[10px] font-semibold uppercase tracking-wider text-text-secondary">
-                Proyectos
+                {t('chat.sectionProjects')}
               </p>
               {teamProjects.length === 0 ? (
-                <p className="px-2 py-1 text-[11px] text-text-secondary">Sin proyectos aún.</p>
+                <p className="px-2 py-1 text-[11px] text-text-secondary">{t('chat.noProjects')}</p>
               ) : (
                 <div className="space-y-0.5">
                   {teamProjects.map((proj) => (
@@ -556,11 +558,11 @@ export function ChatPage() {
             {/* Bloque 3: Mensajes privados */}
             <div>
               <p className="px-2 pb-1 text-[10px] font-semibold uppercase tracking-wider text-text-secondary">
-                Mensajes privados
+                {t('chat.sectionDms')}
               </p>
               {otherMembers.length === 0 ? (
                 <p className="px-2 py-1 text-[11px] text-text-secondary">
-                  Invita miembros en Equipo para abrir privados.
+                  {t('chat.noPeers')}
                 </p>
               ) : (
                 <div className="space-y-0.5">
@@ -578,7 +580,7 @@ export function ChatPage() {
                       <Avatar name={m.name} src={m.avatarUrl} size="xs" />
                       <div className="min-w-0 flex-1">
                         <p className="truncate text-xs font-medium">{m.name}</p>
-                        <p className="text-[10px] text-text-secondary">{ROLE_LABELS[m.role]}</p>
+                        <p className="text-[10px] text-text-secondary">{getRoleLabel(m.role)}</p>
                       </div>
                       {(unreadByScope[`DM:${m.userId}`] ?? 0) > 0 && (
                         <span className="ml-auto inline-flex h-4 min-w-[16px] items-center justify-center rounded-full bg-red-600 px-1 text-[10px] font-semibold text-white tabular-nums">
@@ -601,7 +603,7 @@ export function ChatPage() {
                 <Hash className="h-4 w-4 text-accent" />
                 <div>
                   <h1 className="text-sm font-semibold text-text-primary">general</h1>
-                  <p className="text-[11px] text-text-secondary">Canal general del equipo · usa @nombre para mencionar</p>
+                  <p className="text-[11px] text-text-secondary">{t('chat.generalSubtitle')}</p>
                 </div>
               </>
             )}
@@ -610,7 +612,7 @@ export function ChatPage() {
                 <FolderKanban className="h-4 w-4 text-accent" />
                 <div>
                   <h1 className="text-sm font-semibold text-text-primary">{activeProject.name}</h1>
-                  <p className="text-[11px] text-text-secondary">Canal del proyecto ({activeProject.projectKey})</p>
+                  <p className="text-[11px] text-text-secondary">{t('chat.projectSubtitle', { key: activeProject.projectKey })}</p>
                 </div>
               </>
             )}
@@ -626,12 +628,12 @@ export function ChatPage() {
                     {activeCustomChannel.name}
                     {activeCustomChannel.isPrivate && (
                       <span className="ml-2 rounded border border-border-subtle bg-app px-1.5 py-0.5 text-[10px] font-medium text-text-secondary">
-                        Privado · {activeCustomChannel.memberIds.length} miembros
+                        {t('chat.privateBadge', { count: activeCustomChannel.memberIds.length })}
                       </span>
                     )}
                   </h1>
                   <p className="text-[11px] text-text-secondary">
-                    {activeCustomChannel.description || 'Canal del equipo'}
+                    {activeCustomChannel.description || t('chat.teamChannelFallback')}
                   </p>
                 </div>
               </>
@@ -641,7 +643,7 @@ export function ChatPage() {
                 <Avatar name={activePeer.name} src={activePeer.avatarUrl} size="md" />
                 <div>
                   <h1 className="text-sm font-semibold text-text-primary">{activePeer.name}</h1>
-                  <p className="text-[11px] text-text-secondary">Conversación privada · {activePeer.email}</p>
+                  <p className="text-[11px] text-text-secondary">{t('chat.dmSubtitle', { email: activePeer.email })}</p>
                 </div>
               </>
             )}
@@ -651,12 +653,12 @@ export function ChatPage() {
             {loading ? (
               <div className="flex h-full items-center justify-center text-xs text-text-secondary">
                 <Loader2 className="mr-2 h-4 w-4 animate-spin text-accent" />
-                Cargando mensajes…
+                {t('chat.loadingMessages')}
               </div>
             ) : messages.length === 0 ? (
               <div className="flex h-full flex-col items-center justify-center gap-2 text-center text-xs text-text-secondary">
                 <MessageCircle className="h-7 w-7 text-text-secondary/40" />
-                <p>Todavía no hay mensajes aquí. ¡Di hola!</p>
+                <p>{t('chat.emptyMessages')}</p>
               </div>
             ) : (
               messages.map((msg) => {
@@ -680,7 +682,7 @@ export function ChatPage() {
                           <button
                             type="button"
                             onClick={() => void handleDeleteMessage(msg.id)}
-                            title="Eliminar mensaje"
+                            title={t('chat.deleteMsgTooltip')}
                             className="opacity-100 sm:opacity-0 sm:group-hover:opacity-100 focus:opacity-100 rounded p-1 text-text-secondary hover:text-red-500 cursor-pointer"
                           >
                             <Trash2 className="h-3.5 w-3.5" />
@@ -701,16 +703,15 @@ export function ChatPage() {
           <form onSubmit={handleSend} className="relative border-t border-border-subtle p-3">
             {Object.keys(typingUsers).length > 0 && (
               <p className="mb-1.5 px-1 text-[11px] italic text-text-secondary">
-                {Object.values(typingUsers)
-                  .map((t) => t.name)
-                  .join(', ')}{' '}
-                {Object.keys(typingUsers).length === 1 ? 'está escribiendo…' : 'están escribiendo…'}
+                {t(Object.keys(typingUsers).length === 1 ? 'chat.typingOne' : 'chat.typingMany', {
+                  names: Object.values(typingUsers).map((u) => u.name).join(', '),
+                })}
               </p>
             )}
             {mentionOpen && otherMembers.length > 0 && (
               <div className="ao-popover absolute bottom-16 left-4 z-20 w-60 rounded-lg border border-border-subtle bg-surface-elevated p-1.5">
                 <p className="px-2 py-1 text-[10px] font-semibold uppercase tracking-wider text-text-secondary">
-                  Mencionar a…
+                  {t('chat.mentionTitle')}
                 </p>
                 {otherMembers.map((m) => {
                   const handle = m.githubUsername || m.name.trim().split(/\s+/)[0];
@@ -735,7 +736,7 @@ export function ChatPage() {
                 <button
                   type="button"
                   onClick={() => setMentionOpen((p) => !p)}
-                  title="Mencionar miembro"
+                  title={t('chat.mentionTooltip')}
                   className="inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-md border border-border-subtle bg-app text-text-secondary hover:border-accent hover:text-accent cursor-pointer"
                 >
                   <AtSign className="h-4 w-4" />
@@ -766,7 +767,7 @@ export function ChatPage() {
                     void handleSend(e);
                   }
                 }}
-                placeholder="Escribe un mensaje… (Enter para enviar, Shift+Enter salto de línea)"
+                placeholder={t('chat.inputPlaceholder')}
                 className="min-h-[36px] max-h-28 flex-1 resize-none rounded-md border border-border-subtle bg-app px-3 py-2 text-xs text-text-primary outline-none focus:border-accent"
               />
               <button
@@ -775,7 +776,7 @@ export function ChatPage() {
                 className="inline-flex h-9 items-center gap-1.5 rounded-md bg-accent px-3.5 text-xs font-medium text-white hover:bg-accent-hover disabled:opacity-50 cursor-pointer"
               >
                 {sending ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Send className="h-3.5 w-3.5" />}
-                Enviar
+                {t('chat.send')}
               </button>
             </div>
           </form>
@@ -787,7 +788,7 @@ export function ChatPage() {
         <div
           role="dialog"
           aria-modal="true"
-          aria-label="Crear nuevo canal"
+          aria-label={t('chat.modalAria')}
           className="fixed inset-0 z-50 flex items-center justify-center bg-black/45 p-4 backdrop-blur-[1px]"
           onClick={() => {
             setCreateOpen(false);
@@ -802,7 +803,7 @@ export function ChatPage() {
             onClick={(e) => e.stopPropagation()}
           >
             <div className="flex items-center justify-between border-b border-border-subtle pb-3">
-              <h2 className="text-sm font-semibold text-text-primary">Nuevo canal de chat</h2>
+              <h2 className="text-sm font-semibold text-text-primary">{t('chat.modalTitle')}</h2>
               <button
                 type="button"
                 onClick={() => {
@@ -820,24 +821,24 @@ export function ChatPage() {
 
             <form onSubmit={handleCreateChannel} className="space-y-3.5">
               <div>
-                <label className="block text-xs font-medium text-text-secondary">Nombre del canal</label>
+                <label className="block text-xs font-medium text-text-secondary">{t('chat.channelNameLabel')}</label>
                 <input
                   type="text"
                   required
                   value={newChName}
                   onChange={(e) => setNewChName(e.target.value)}
-                  placeholder="ej. diseño, qa, lanzamientos"
+                  placeholder={t('chat.channelNamePlaceholder')}
                   className="mt-1 w-full rounded-md border border-border-subtle bg-app px-3 py-2 text-xs text-text-primary outline-none focus:border-accent"
                 />
               </div>
 
               <div>
-                <label className="block text-xs font-medium text-text-secondary">Descripción (opcional)</label>
+                <label className="block text-xs font-medium text-text-secondary">{t('chat.channelDescLabel')}</label>
                 <input
                   type="text"
                   value={newChDesc}
                   onChange={(e) => setNewChDesc(e.target.value)}
-                  placeholder="¿Para qué se usa este canal?"
+                  placeholder={t('chat.channelDescPlaceholder')}
                   className="mt-1 w-full rounded-md border border-border-subtle bg-app px-3 py-2 text-xs text-text-primary outline-none focus:border-accent"
                 />
               </div>
@@ -850,13 +851,13 @@ export function ChatPage() {
                   className="h-4 w-4 accent-accent"
                 />
                 <Lock className="h-3.5 w-3.5 text-text-secondary" />
-                Canal privado (solo miembros seleccionados)
+                {t('chat.privateCheckbox')}
               </label>
 
               {newChPrivate && (
                 <div className="max-h-40 overflow-y-auto rounded-md border border-border-subtle bg-app p-2 space-y-1">
                   {otherMembers.length === 0 ? (
-                    <p className="text-[11px] text-text-secondary p-1">Solo tú estarás en este canal.</p>
+                    <p className="text-[11px] text-text-secondary p-1">{t('chat.onlyYou')}</p>
                   ) : (
                     otherMembers.map((m) => {
                       const checked = newChMembers.includes(m.userId);
@@ -890,7 +891,7 @@ export function ChatPage() {
                   onClick={() => setCreateOpen(false)}
                   className="rounded-md border border-border-subtle px-3 py-1.5 text-xs font-medium text-text-secondary hover:text-text-primary cursor-pointer"
                 >
-                  Cancelar
+                  {t('common.cancel')}
                 </button>
                 <button
                   type="submit"
@@ -898,7 +899,7 @@ export function ChatPage() {
                   className="inline-flex items-center gap-1.5 rounded-md bg-accent px-3.5 py-1.5 text-xs font-medium text-white hover:bg-accent-hover disabled:opacity-50 cursor-pointer"
                 >
                   {creatingCh && <Loader2 className="h-3.5 w-3.5 animate-spin" />}
-                  Crear canal
+                  {t('chat.createChannelBtn')}
                 </button>
               </div>
             </form>

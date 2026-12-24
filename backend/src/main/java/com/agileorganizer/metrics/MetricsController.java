@@ -1,6 +1,7 @@
 package com.agileorganizer.metrics;
 
 import com.agileorganizer.metrics.dto.FlowMetricsResponse;
+import com.agileorganizer.metrics.dto.ProjectHealthResponse;
 import com.agileorganizer.metrics.dto.SprintMetricsResponse;
 import com.agileorganizer.security.AuthenticatedUser;
 import org.springframework.security.core.annotation.AuthenticationPrincipal;
@@ -29,5 +30,11 @@ public class MetricsController {
     public FlowMetricsResponse getFlowMetrics(@PathVariable UUID projectId,
                                               @AuthenticationPrincipal AuthenticatedUser principal) {
         return metricsService.getFlowMetrics(projectId, principal.id());
+    }
+
+    @GetMapping("/api/projects/{projectId}/health")
+    public ProjectHealthResponse getProjectHealth(@PathVariable UUID projectId,
+                                                  @AuthenticationPrincipal AuthenticatedUser principal) {
+        return metricsService.getProjectHealth(projectId, principal.id());
     }
 }

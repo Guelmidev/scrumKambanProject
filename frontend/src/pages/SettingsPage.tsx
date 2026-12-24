@@ -20,6 +20,7 @@ import { projectApi, userApi } from '../api/endpoints';
 import { useAuth } from '../context/AuthContext';
 import { useWorkspace } from '../context/WorkspaceContext';
 import { useToast } from '../components/ToastProvider';
+import { useI18n } from '../i18n/I18nContext';
 import { Avatar } from '../components/Avatar';
 import {
   formatLocalDateTime,
@@ -32,6 +33,7 @@ const METHODOLOGIES: Methodology[] = ['SCRUM', 'KANBAN', 'SIMPLE'];
 
 export function SettingsPage() {
   const { user, refreshUser } = useAuth();
+  const { t } = useI18n();
   const {
     selectedTeam,
     selectedProject,
@@ -111,7 +113,7 @@ export function SettingsPage() {
     return (
       <div className="flex flex-1 items-center justify-center p-10 text-sm text-text-secondary">
         <Loader2 className="mr-2 h-4 w-4 animate-spin text-accent" />
-        Cargando ajustes…
+        {t('settings.loading')}
       </div>
     );
   }
@@ -120,23 +122,23 @@ export function SettingsPage() {
     return (
       <div className="flex flex-1 items-center justify-center p-6">
         <div className="w-full max-w-md rounded-lg border border-border-subtle bg-surface p-6 text-center">
-          <h1 className="text-base font-semibold">Selecciona o crea un proyecto</h1>
+          <h1 className="text-base font-semibold">{t('settings.noProjectTitle')}</h1>
           <p className="mt-2 text-sm text-text-secondary">
-            Necesitas un proyecto activo para editar sus ajustes e integraciones.
+            {t('settings.noProjectSubtitle')}
           </p>
           <div className="mt-5 flex justify-center gap-2">
             <Link
               to="/"
               className="rounded-md border border-border-subtle bg-surface px-3.5 py-2 text-sm font-medium text-text-primary hover:bg-app"
             >
-              Volver al inicio
+              {t('common.backHome')}
             </Link>
             <button
               type="button"
               onClick={() => openModal(selectedTeam ? 'project' : 'team')}
               className="rounded-md bg-accent px-3.5 py-2 text-sm font-medium text-white hover:bg-accent-hover cursor-pointer"
             >
-              {selectedTeam ? 'Crear proyecto' : 'Crear equipo'}
+              {selectedTeam ? t('settings.createProject') : t('settings.createTeam')}
             </button>
           </div>
         </div>
@@ -157,7 +159,7 @@ export function SettingsPage() {
       methodology !== 'SIMPLE' &&
       (!Number.isInteger(wipProg) || wipProg < 1 || !Number.isInteger(wipRev) || wipRev < 1)
     ) {
-      showError(new Error('Los límites WIP deben ser números enteros mayores o iguales a 1.'));
+      showError(new Error(t('settings.wipValidationError')));
       return;
     }
     setSaving(true);
@@ -176,9 +178,9 @@ export function SettingsPage() {
       updateSelectedProject(updated);
       await Promise.all([refreshTeams(selectedTeam?.id, updated.id), refreshProject()]);
       setGithubWebhookSecret('');
-      showSuccess('Ajustes guardados.');
+      showSuccess(t('settings.savedToast'));
     } catch (err) {
-      showError(err, 'No se pudieron guardar los ajustes.');
+      showError(err, t('settings.saveError'));
     } finally {
       setSaving(false);
     }
@@ -196,9 +198,9 @@ export function SettingsPage() {
       a.click();
       a.remove();
       URL.revokeObjectURL(url);
-      showSuccess(`Exportación ${format.toUpperCase()} descargada.`);
+      showSuccess(t('settings.exportToast', { format: format.toUpperCase() }));
     } catch (err) {
-      showError(err, `No se pudo exportar en formato ${format.toUpperCase()}.`);
+      showError(err, t('settings.exportError', { format: format.toUpperCase() }));
     } finally {
       setExporting(null);
     }
@@ -214,10 +216,10 @@ export function SettingsPage() {
       const isCsv = file.name.toLowerCase().endsWith('.csv') || file.type.includes('csv');
       const contentType = isCsv ? 'text/csv' : 'application/json';
       const result = await projectApi.importProject(selectedProject.id, contentType, text);
-      setImportSummary(`Se importaron ${result.importedCount} tareas correctamente desde ${file.name}.`);
-      showSuccess(`Importación completada (${result.importedCount} tareas).`);
+      setImportSummary(t('settings.importSummary', { count: result.importedCount, file: file.name }));
+      showSuccess(t('settings.importToast', { count: result.importedCount }));
     } catch (err) {
-      showError(err, 'No se pudo importar el archivo.');
+      showError(err, t('settings.importError'));
     } finally {
       setImporting(false);
       if (fileInputRef.current) fileInputRef.current.value = '';
@@ -227,9 +229,9 @@ export function SettingsPage() {
   const handleCopyWebhook = async () => {
     try {
       await navigator.clipboard.writeText(webhookUrl);
-      showSuccess('URL de webhook copiada.');
+      showSuccess(t('settings.webhookCopied'));
     } catch {
-      showError(new Error('No se pudo copiar la URL.'));
+      showError(new Error(t('settings.webhookCopyError')));
     }
   };
 
@@ -241,9 +243,9 @@ export function SettingsPage() {
       await userApi.uploadAvatar(file);
       await refreshUser();
       await refreshTeams(selectedTeam?.id, selectedProject.id);
-      showSuccess('Foto de perfil actualizada.');
+      showSuccess(t('settings.avatarUpdated'));
     } catch (err) {
-      showError(err, 'No se pudo subir la foto de perfil.');
+      showError(err, t('settings.avatarUploadError'));
     } finally {
       setAvatarBusy(false);
       e.target.value = '';
@@ -256,9 +258,9 @@ export function SettingsPage() {
       await userApi.deleteAvatar();
       await refreshUser();
       await refreshTeams(selectedTeam?.id, selectedProject.id);
-      showSuccess('Foto de perfil eliminada.');
+      showSuccess(t('settings.avatarDeleted'));
     } catch (err) {
-      showError(err, 'No se pudo eliminar la foto.');
+      showError(err, t('settings.avatarDeleteError'));
     } finally {
       setAvatarBusy(false);
     }
@@ -276,9 +278,9 @@ export function SettingsPage() {
           : await projectApi.uploadBanner(selectedProject.id, file);
       updateSelectedProject(updated);
       await refreshTeams(selectedTeam?.id, updated.id);
-      showSuccess(kind === 'logo' ? 'Logo actualizado.' : 'Banner actualizado.');
+      showSuccess(kind === 'logo' ? t('settings.logoUpdated') : t('settings.bannerUpdated'));
     } catch (err) {
-      showError(err, `No se pudo subir el ${kind}.`);
+      showError(err, t('settings.imageUploadError', { kind }));
     } finally {
       setBusy(false);
       e.target.value = '';
@@ -295,9 +297,9 @@ export function SettingsPage() {
           : await projectApi.deleteBanner(selectedProject.id);
       updateSelectedProject(updated);
       await refreshTeams(selectedTeam?.id, updated.id);
-      showSuccess(kind === 'logo' ? 'Logo eliminado.' : 'Banner eliminado.');
+      showSuccess(kind === 'logo' ? t('settings.logoDeleted') : t('settings.bannerDeleted'));
     } catch (err) {
-      showError(err, `No se pudo eliminar el ${kind}.`);
+      showError(err, t('settings.imageDeleteError', { kind }));
     } finally {
       setBusy(false);
     }
@@ -310,7 +312,7 @@ export function SettingsPage() {
       const result = await projectApi.dryRunGitHubMatch(selectedProject.id, dryRunMsg.trim());
       setDryRunResult(result);
     } catch (err) {
-      showError(err, 'No se pudo simular el matching.');
+      showError(err, t('settings.dryRunError'));
     } finally {
       setDryRunning(false);
     }
@@ -321,12 +323,12 @@ export function SettingsPage() {
     try {
       const res = await projectApi.testChatWebhook(selectedProject.id);
       if (res.delivered) {
-        showSuccess(`Mensaje de prueba enviado (HTTP ${res.httpStatus}).`);
+        showSuccess(t('settings.testWebhookOk', { status: res.httpStatus }));
       } else {
-        showError(new Error(`El webhook respondió HTTP ${res.httpStatus}.`));
+        showError(new Error(t('settings.testWebhookBadStatus', { status: res.httpStatus })));
       }
     } catch (err) {
-      showError(err, 'No se pudo probar el webhook de Teams/Slack.');
+      showError(err, t('settings.testWebhookError'));
     } finally {
       setTestingChatWebhook(false);
     }
@@ -337,24 +339,24 @@ export function SettingsPage() {
       <div>
         <div className="flex items-center gap-2">
           <SettingsIcon className="h-5 w-5 text-accent" />
-          <h1 className="text-lg font-semibold tracking-tight">Integraciones y Ajustes</h1>
+          <h1 className="text-lg font-semibold tracking-tight">{t('settings.title')}</h1>
         </div>
         <p className="mt-1 text-xs text-text-secondary">
-          Configura la metodología, límites WIP, reglas de revisión, GitHub y exportación de datos para{' '}
+          {t('settings.subtitle')}{' '}
           <strong className="text-text-primary">{selectedProject.name}</strong>.
         </p>
       </div>
 
       {!canEdit && (
         <div className="rounded-lg border border-border-subtle bg-surface px-4 py-3 text-xs text-text-secondary">
-          Tu rol actual (<strong className="text-text-primary">{selectedProject.myRole}</strong>) es de solo lectura en los ajustes del proyecto. Solicita cambios a un Owner, PO o SM.
+          {t('settings.readOnlyNotice', { role: selectedProject.myRole })}
         </div>
       )}
 
       {/* Formulario principal de ajustes */}
       <form onSubmit={handleSave} className="space-y-5">
         <section className="rounded-lg border border-border-subtle bg-surface p-5 space-y-4">
-          <h2 className="text-sm font-semibold text-text-primary">Metodología y flujo</h2>
+          <h2 className="text-sm font-semibold text-text-primary">{t('settings.methodologySection')}</h2>
 
           <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
             {METHODOLOGIES.map((m) => (
@@ -372,10 +374,10 @@ export function SettingsPage() {
                 <p className="text-xs font-semibold text-text-primary">{METHODOLOGY_LABELS[m]}</p>
                 <p className="mt-0.5 text-[11px] text-text-secondary">
                   {m === 'SCRUM'
-                    ? 'Sprints, backlog Fibonacci y retro.'
+                    ? t('settings.methScrumDesc')
                     : m === 'KANBAN'
-                    ? 'Flujo continuo con WIP y throughput.'
-                    : 'Tablero simple sin puntos ni sprints.'}
+                    ? t('settings.methKanbanDesc')
+                    : t('settings.methSimpleDesc')}
                 </p>
               </button>
             ))}
@@ -388,7 +390,7 @@ export function SettingsPage() {
                   htmlFor="wip-progress"
                   className="block text-xs font-medium text-text-secondary"
                 >
-                  Límite WIP — En progreso
+                  {t('settings.wipInProgress')}
                 </label>
                 <input
                   id="wip-progress"
@@ -405,7 +407,7 @@ export function SettingsPage() {
                   htmlFor="wip-review"
                   className="block text-xs font-medium text-text-secondary"
                 >
-                  Límite WIP — En revisión
+                  {t('settings.wipInReview')}
                 </label>
                 <input
                   id="wip-review"
@@ -429,13 +431,13 @@ export function SettingsPage() {
                 onChange={(e) => setSimpleUseInReview(e.target.checked)}
                 className="h-4 w-4 accent-accent"
               />
-              Incluir columna «En revisión» en el tablero Simple
+              {t('settings.simpleUseInReview')}
             </label>
           )}
 
           <div>
             <label htmlFor="approval-mode" className="block text-xs font-medium text-text-secondary">
-              Modo de aprobación (En revisión → Hecho)
+              {t('settings.approvalModeLabel')}
             </label>
             <select
               id="approval-mode"
@@ -444,15 +446,15 @@ export function SettingsPage() {
               onChange={(e) => setApprovalMode(e.target.value as ApprovalMode)}
               className="mt-1 w-full rounded-md border border-border-subtle bg-app px-3 py-2 text-xs text-text-primary outline-none focus:border-accent disabled:opacity-60"
             >
-              <option value="PO_SM">PO / SM / Owner (por defecto)</option>
-              <option value="PEER_REVIEW">Peer Review (cualquier compañero distinto al responsable)</option>
+              <option value="PO_SM">{t('settings.approvalPoSm')}</option>
+              <option value="PEER_REVIEW">{t('settings.approvalPeer')}</option>
             </select>
           </div>
         </section>
 
         <section className="rounded-lg border border-border-subtle bg-surface p-5 space-y-4">
           <div className="flex flex-wrap items-center justify-between gap-2">
-            <h2 className="text-sm font-semibold text-text-primary">Integración GitHub</h2>
+            <h2 className="text-sm font-semibold text-text-primary">{t('settings.githubSection')}</h2>
             <span
               className={`rounded border px-2 py-0.5 text-[10px] font-medium ${
                 selectedProject.githubWebhookConfigured
@@ -460,7 +462,7 @@ export function SettingsPage() {
                   : 'border-border-subtle bg-app text-text-secondary'
               }`}
             >
-              {selectedProject.githubWebhookConfigured ? 'Webhook configurado' : 'Sin secreto'}
+              {selectedProject.githubWebhookConfigured ? t('settings.webhookConfigured') : t('settings.webhookMissing')}
             </span>
           </div>
 
@@ -472,12 +474,12 @@ export function SettingsPage() {
               onChange={(e) => setAutoMoveToReviewOnPush(e.target.checked)}
               className="h-4 w-4 accent-accent"
             />
-            Mover automáticamente a «En revisión» al recibir un push vinculado
+            {t('settings.autoMoveReview')}
           </label>
 
           <div>
             <label htmlFor="gh-repo" className="block text-xs font-medium text-text-secondary">
-              URL del repositorio GitHub
+              {t('settings.ghRepoLabel')}
             </label>
             <input
               id="gh-repo"
@@ -492,7 +494,7 @@ export function SettingsPage() {
 
           <div>
             <label htmlFor="gh-secret" className="block text-xs font-medium text-text-secondary">
-              Secreto de webhook HMAC (deja en blanco para mantener el actual)
+              {t('settings.ghSecretLabel')}
             </label>
             <div className="mt-1 flex gap-2">
               <div className="relative flex-1">
@@ -502,13 +504,13 @@ export function SettingsPage() {
                   disabled={!canEdit}
                   value={githubWebhookSecret}
                   onChange={(e) => setGithubWebhookSecret(e.target.value)}
-                  placeholder={selectedProject.githubWebhookConfigured ? '••••••••••••' : 'Introduce un secreto…'}
+                  placeholder={selectedProject.githubWebhookConfigured ? '••••••••••••' : t('settings.ghSecretPlaceholder')}
                   className="w-full rounded-md border border-border-subtle bg-app px-3 py-2 pr-9 text-sm text-text-primary outline-none focus:border-accent disabled:opacity-60"
                 />
                 <button
                   type="button"
                   onClick={() => setShowSecret((prev) => !prev)}
-                  aria-label={showSecret ? 'Ocultar secreto' : 'Mostrar secreto'}
+                  aria-label={showSecret ? t('settings.hideSecretAria') : t('settings.showSecretAria')}
                   className="absolute right-2 top-1/2 -translate-y-1/2 text-text-secondary hover:text-text-primary cursor-pointer"
                 >
                   {showSecret ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
@@ -518,7 +520,7 @@ export function SettingsPage() {
           </div>
 
           <div>
-            <span className="block text-xs font-medium text-text-secondary">URL del endpoint webhook</span>
+            <span className="block text-xs font-medium text-text-secondary">{t('settings.webhookUrlLabel')}</span>
             <div className="mt-1 flex items-center gap-2">
               <code className="min-w-0 flex-1 truncate rounded-md border border-border-subtle bg-app px-3 py-2 text-xs text-text-primary">
                 {webhookUrl}
@@ -529,11 +531,11 @@ export function SettingsPage() {
                 className="inline-flex shrink-0 items-center gap-1.5 rounded-md border border-border-subtle bg-surface px-3 py-2 text-xs font-medium text-text-primary hover:bg-app cursor-pointer"
               >
                 <Copy className="h-3.5 w-3.5" />
-                Copiar
+                {t('common.copy')}
               </button>
             </div>
             <p className="mt-1.5 text-[11px] text-text-secondary">
-              Configura Content type como <code className="text-text-primary">application/json</code> y selecciona el evento <code className="text-text-primary">push</code>. Para pruebas locales usa <code className="text-text-primary">smee.io</code> o <code className="text-text-primary">ngrok</code> (ver README).
+              {t('settings.webhookHelp')}
             </p>
           </div>
         </section>
@@ -541,10 +543,10 @@ export function SettingsPage() {
         <section className="rounded-lg border border-border-subtle bg-surface p-5 space-y-3">
           <div className="flex items-center gap-2">
             <MessageCircle className="h-4 w-4 text-accent" />
-            <h2 className="text-sm font-semibold text-text-primary">Notificaciones a Microsoft Teams / Slack</h2>
+            <h2 className="text-sm font-semibold text-text-primary">{t('settings.externalChatTitle')}</h2>
           </div>
           <p className="text-xs text-text-secondary">
-            Opcional: pega la URL de un <em>Incoming Webhook</em> de Teams o Slack para enviar avisos automáticos al mover tareas a revisión/hecho o recibir pushes de GitHub.
+            {t('settings.externalChatDesc')}
           </p>
           <div className="flex flex-wrap gap-2">
             <input
@@ -552,7 +554,7 @@ export function SettingsPage() {
               disabled={!canEdit}
               value={chatWebhookUrl}
               onChange={(e) => setChatWebhookUrl(e.target.value)}
-              placeholder="https://hooks.slack.com/services/... o https://...webhook.office.com/..."
+              placeholder="https://hooks.slack.com/services/... · https://...webhook.office.com/..."
               className="min-w-[220px] flex-1 rounded-md border border-border-subtle bg-app px-3 py-2 text-xs text-text-primary outline-none focus:border-accent disabled:opacity-60"
             />
             {canEdit && selectedProject.chatWebhookUrl && (
@@ -563,7 +565,7 @@ export function SettingsPage() {
                 className="inline-flex items-center gap-1.5 rounded-md border border-border-subtle bg-app px-3 py-2 text-xs font-medium text-text-primary hover:border-accent disabled:opacity-50 cursor-pointer"
               >
                 {testingChatWebhook ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Send className="h-3.5 w-3.5" />}
-                Probar
+                {t('settings.testBtn')}
               </button>
             )}
           </div>
@@ -577,7 +579,7 @@ export function SettingsPage() {
               className="inline-flex items-center gap-2 rounded-md bg-accent px-4 py-2 text-sm font-medium text-white hover:bg-accent-hover disabled:opacity-60 cursor-pointer"
             >
               {saving && <Loader2 className="h-4 w-4 animate-spin" />}
-              Guardar ajustes
+              {t('settings.saveBtn')}
             </button>
           </div>
         )}
@@ -587,14 +589,14 @@ export function SettingsPage() {
       <section className="rounded-lg border border-border-subtle bg-surface p-5 space-y-5">
         <div className="flex items-center gap-2">
           <ImageIcon className="h-4 w-4 text-accent" />
-          <h2 className="text-sm font-semibold text-text-primary">Identidad visual (Media)</h2>
+          <h2 className="text-sm font-semibold text-text-primary">{t('settings.mediaTitle')}</h2>
         </div>
 
         <div className="grid grid-cols-1 gap-5 md:grid-cols-2">
           <div className="flex items-center gap-4 rounded-md border border-border-subtle bg-app/60 p-3.5">
             <Avatar name={user?.name} src={user?.avatarUrl} size="lg" />
             <div className="min-w-0 flex-1 space-y-1.5">
-              <p className="text-xs font-semibold text-text-primary">Tu foto de perfil</p>
+              <p className="text-xs font-semibold text-text-primary">{t('settings.yourAvatar')}</p>
               <div className="flex flex-wrap gap-1.5">
                 <input
                   ref={avatarInputRef}
@@ -610,7 +612,7 @@ export function SettingsPage() {
                   className="inline-flex items-center gap-1 rounded border border-border-subtle bg-surface px-2.5 py-1 text-[11px] font-medium text-text-primary hover:border-accent disabled:opacity-50 cursor-pointer"
                 >
                   {avatarBusy ? <Loader2 className="h-3 w-3 animate-spin" /> : <Upload className="h-3 w-3" />}
-                  Subir avatar
+                  {t('settings.uploadAvatar')}
                 </button>
                 {user?.avatarUrl && (
                   <button
@@ -620,7 +622,7 @@ export function SettingsPage() {
                     className="inline-flex items-center gap-1 rounded border border-border-subtle bg-surface px-2 py-1 text-[11px] text-red-600 hover:bg-red-50 dark:text-red-400 cursor-pointer"
                   >
                     <Trash2 className="h-3 w-3" />
-                    Quitar
+                    {t('settings.remove')}
                   </button>
                 )}
               </div>
@@ -640,7 +642,7 @@ export function SettingsPage() {
               </div>
             )}
             <div className="min-w-0 flex-1 space-y-1.5">
-              <p className="text-xs font-semibold text-text-primary">Logo del proyecto</p>
+              <p className="text-xs font-semibold text-text-primary">{t('settings.projectLogo')}</p>
               <div className="flex flex-wrap gap-1.5">
                 <input
                   ref={logoInputRef}
@@ -656,7 +658,7 @@ export function SettingsPage() {
                   className="inline-flex items-center gap-1 rounded border border-border-subtle bg-surface px-2.5 py-1 text-[11px] font-medium text-text-primary hover:border-accent disabled:opacity-50 cursor-pointer"
                 >
                   {logoBusy ? <Loader2 className="h-3 w-3 animate-spin" /> : <Upload className="h-3 w-3" />}
-                  Subir logo
+                  {t('settings.uploadLogo')}
                 </button>
                 {selectedProject.logoUrl && canEdit && (
                   <button
@@ -675,7 +677,7 @@ export function SettingsPage() {
 
         <div className="rounded-md border border-border-subtle bg-app/60 p-3.5 space-y-2.5">
           <div className="flex flex-wrap items-center justify-between gap-2">
-            <p className="text-xs font-semibold text-text-primary">Banner del proyecto</p>
+            <p className="text-xs font-semibold text-text-primary">{t('settings.projectBanner')}</p>
             <div className="flex items-center gap-1.5">
               <input
                 ref={bannerInputRef}
@@ -691,7 +693,7 @@ export function SettingsPage() {
                 className="inline-flex items-center gap-1 rounded border border-border-subtle bg-surface px-2.5 py-1 text-[11px] font-medium text-text-primary hover:border-accent disabled:opacity-50 cursor-pointer"
               >
                 {bannerBusy ? <Loader2 className="h-3 w-3 animate-spin" /> : <Upload className="h-3 w-3" />}
-                Subir banner
+                {t('settings.uploadBanner')}
               </button>
               {selectedProject.bannerUrl && canEdit && (
                 <button
@@ -701,7 +703,7 @@ export function SettingsPage() {
                   className="inline-flex items-center gap-1 rounded border border-border-subtle bg-surface px-2 py-1 text-[11px] text-red-600 hover:bg-red-50 dark:text-red-400 cursor-pointer"
                 >
                   <Trash2 className="h-3 w-3" />
-                  Quitar
+                  {t('settings.remove')}
                 </button>
               )}
             </div>
@@ -720,10 +722,10 @@ export function SettingsPage() {
       <section className="rounded-lg border border-border-subtle bg-surface p-5 space-y-4">
         <div className="flex items-center gap-2">
           <FlaskConical className="h-4 w-4 text-accent" />
-          <h2 className="text-sm font-semibold text-text-primary">Diagnóstico y simulador GitHub (dry-run)</h2>
+          <h2 className="text-sm font-semibold text-text-primary">{t('settings.dryRunTitle')}</h2>
         </div>
         <p className="text-xs text-text-secondary">
-          Prueba el motor de matching sin guardar cambios ni mover tarjetas.
+          {t('settings.dryRunDesc')}
         </p>
 
         <div className="flex flex-wrap gap-2">
@@ -738,7 +740,7 @@ export function SettingsPage() {
                 void handleDryRun();
               }
             }}
-            placeholder="ej. fix: error login oauth con google"
+            placeholder={t('settings.dryRunPlaceholder')}
             className="min-w-[220px] flex-1 rounded-md border border-border-subtle bg-app px-3 py-2 text-xs text-text-primary outline-none focus:border-accent disabled:opacity-60"
           />
           <button
@@ -748,14 +750,14 @@ export function SettingsPage() {
             className="inline-flex items-center gap-1.5 rounded-md bg-accent px-3.5 py-2 text-xs font-medium text-white hover:bg-accent-hover disabled:opacity-50 cursor-pointer"
           >
             {dryRunning ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <FlaskConical className="h-3.5 w-3.5" />}
-            Simular push
+            {t('settings.dryRunBtn')}
           </button>
         </div>
 
         {dryRunResult && (
           <div className="rounded-md border border-border-subtle bg-app p-3.5 space-y-2.5 text-xs">
             <div className="flex flex-wrap items-center gap-2">
-              <span className="font-semibold text-text-primary">Decisión:</span>
+              <span className="font-semibold text-text-primary">{t('settings.dryRunDecision')}</span>
               <span
                 className={`rounded border px-2 py-0.5 text-[10px] font-semibold ${
                   dryRunResult.decision === 'LINKED'
@@ -769,7 +771,7 @@ export function SettingsPage() {
               </span>
               {dryRunResult.explicitKeyMatch && (
                 <span className="ao-badge-info rounded border px-1.5 py-0.5 text-[10px] font-medium">
-                  Clave explícita
+                  {t('settings.dryRunExplicitKey')}
                 </span>
               )}
               {dryRunResult.bestMatch && (
@@ -783,7 +785,7 @@ export function SettingsPage() {
 
             {dryRunResult.candidates.length > 0 && (
               <div className="space-y-1 pt-1 border-t border-border-subtle">
-                <p className="text-[11px] font-medium text-text-secondary">Top candidatos evaluados:</p>
+                <p className="text-[11px] font-medium text-text-secondary">{t('settings.dryRunTopCandidates')}</p>
                 {dryRunResult.candidates.map((c) => (
                   <div key={c.itemId} className="flex items-center justify-between gap-2 text-[11px] tabular-nums">
                     <span className="truncate">
@@ -804,12 +806,12 @@ export function SettingsPage() {
           <div className="flex items-center justify-between">
             <h3 className="flex items-center gap-1.5 text-xs font-semibold text-text-primary">
               <GitCommitHorizontal className="h-3.5 w-3.5 text-text-secondary" />
-              Últimas entregas registradas ({deliveries.length})
+              {t('settings.deliveriesTitle', { count: deliveries.length })}
             </h3>
             {loadingDeliveries && <Loader2 className="h-3 w-3 animate-spin text-text-secondary" />}
           </div>
           {deliveries.length === 0 ? (
-            <p className="text-xs text-text-secondary">Aún no se han recibido commits vía webhook.</p>
+            <p className="text-xs text-text-secondary">{t('settings.deliveriesEmpty')}</p>
           ) : (
             <div className="max-h-60 overflow-y-auto divide-y divide-border-subtle rounded-md border border-border-subtle bg-app">
               {deliveries.map((row) => (
@@ -842,7 +844,7 @@ export function SettingsPage() {
                     target="_blank"
                     rel="noopener noreferrer"
                     className="shrink-0 text-text-secondary hover:text-accent"
-                    title="Ver commit"
+                    title={t('settings.viewCommitTooltip')}
                   >
                     <ExternalLink className="h-3.5 w-3.5" />
                   </a>
@@ -856,9 +858,9 @@ export function SettingsPage() {
       {/* Exportar / Importar */}
       <section className="rounded-lg border border-border-subtle bg-surface p-5 space-y-4">
         <div>
-          <h2 className="text-sm font-semibold text-text-primary">Exportar e Importar tareas</h2>
+          <h2 className="text-sm font-semibold text-text-primary">{t('settings.exportImportTitle')}</h2>
           <p className="mt-0.5 text-xs text-text-secondary">
-            Descarga el backlog del proyecto en JSON o CSV, o importa nuevas tareas desde un archivo.
+            {t('settings.exportImportDesc')}
           </p>
         </div>
 
@@ -874,7 +876,7 @@ export function SettingsPage() {
             ) : (
               <Download className="h-3.5 w-3.5" />
             )}
-            Exportar JSON
+            {t('settings.exportJson')}
           </button>
 
           <button
@@ -888,7 +890,7 @@ export function SettingsPage() {
             ) : (
               <Download className="h-3.5 w-3.5" />
             )}
-            Exportar CSV
+            {t('settings.exportCsv')}
           </button>
 
           {canEdit && (
@@ -911,7 +913,7 @@ export function SettingsPage() {
                 ) : (
                   <Upload className="h-3.5 w-3.5" />
                 )}
-                Importar JSON / CSV
+                {t('settings.importBtn')}
               </button>
             </>
           )}

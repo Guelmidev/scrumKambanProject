@@ -15,13 +15,15 @@ import { useAuth } from '../context/AuthContext';
 import { useWorkspace } from '../context/WorkspaceContext';
 import { useRealtime } from '../hooks/useRealtime';
 import { useToast } from '../components/ToastProvider';
+import { useI18n } from '../i18n/I18nContext';
+import { ProjectHealthBanner } from '../components/ProjectHealthBanner';
 import { KanbanBoard } from '../components/KanbanBoard';
 import { TaskListView } from '../components/TaskListView';
 import { TaskDetailDrawer } from '../components/TaskDetailDrawer';
 import {
   getBoardColumns,
+  getStatusLabel,
   METHODOLOGY_LABELS,
-  STATUS_LABELS,
 } from '../utils/methodology';
 import type { BacklogItem, ItemStatus, Sprint, UpdateItemRequest } from '../types/api';
 
@@ -31,6 +33,7 @@ export function BoardPage() {
   const { user } = useAuth();
   const { teams, selectedTeam, selectedProject, loadingProject, searchQuery, openModal } = useWorkspace();
   const { showError, showSuccess, showUndo } = useToast();
+  const { t } = useI18n();
   const [searchParams, setSearchParams] = useSearchParams();
 
   const [viewMode, setViewMode] = useState<ViewMode>('board');
@@ -231,7 +234,7 @@ export function BoardPage() {
           setItems((prev) => prev.map((it) => (it.id === updated.id ? updated : it)));
 
           showUndo(
-            `${updated.itemKey} movida a ${STATUS_LABELS[targetStatus]}`,
+            t('home.transitionSuccess', { key: updated.itemKey, status: getStatusLabel(targetStatus) }),
             async () => {
               const undoLatest =
                 itemsRef.current.find((it) => it.id === updated.id) ?? updated;
@@ -435,7 +438,7 @@ export function BoardPage() {
             <span
               className={`h-2 w-2 rounded-full ${liveConnected ? 'bg-emerald-500' : 'bg-amber-400'}`}
             />
-            {liveConnected ? 'En vivo' : 'Offline'}
+            {liveConnected ? t('board.live') : t('board.offline')}
           </span>
 
           {activeSprint && sprintSummary && (
@@ -445,10 +448,17 @@ export function BoardPage() {
                 {sprintSummary.pct}% ({sprintSummary.doneCount}/{sprintSummary.total})
               </span>
               <span className="text-text-secondary">
-                · {sprintSummary.daysLeft >= 0 ? `${sprintSummary.daysLeft}d` : 'vencido'}
+                · {sprintSummary.daysLeft >= 0 ? `${sprintSummary.daysLeft}d` : t('board.overdue')}
               </span>
             </div>
           )}
+
+          <ProjectHealthBanner
+            projectId={selectedProject.id}
+            compact
+            refreshKey={items.length}
+            onSelectItem={(itemId) => setActiveItemId(itemId)}
+          />
         </div>
 
         {/* Barra derecha limpia: Mis tareas + Filtros desplegable + Tablero/Lista */}
@@ -463,7 +473,7 @@ export function BoardPage() {
             }`}
           >
             <User className="h-3.5 w-3.5" />
-            Mis tareas
+            {t('board.myTasks')}
           </button>
 
           {/* Popover plegable de filtros y densidad */}
@@ -478,7 +488,7 @@ export function BoardPage() {
               }`}
             >
               <SlidersHorizontal className="h-3.5 w-3.5" />
-              Filtros
+              {t('common.filters')}
               {activeFilterCount > 0 && (
                 <span className="inline-flex h-4 min-w-[16px] items-center justify-center rounded-full bg-accent px-1 text-[10px] font-semibold text-white tabular-nums">
                   {activeFilterCount}
@@ -490,7 +500,7 @@ export function BoardPage() {
               <div className="ao-popover absolute right-0 z-30 mt-1.5 w-72 rounded-lg border border-border-subtle bg-surface-elevated p-3.5 space-y-3 text-xs ring-1 ring-black/5 dark:ring-white/5">
                 <div className="space-y-1.5">
                   <p className="text-[10px] font-semibold uppercase tracking-wider text-text-secondary">
-                    Filtros rápidos
+                    {t('board.quickFilters')}
                   </p>
                   <button
                     type="button"
@@ -500,7 +510,7 @@ export function BoardPage() {
                     }`}
                   >
                     <AlertOctagon className="h-3.5 w-3.5" />
-                    Solo bloqueadas
+                    {t('board.onlyBlocked')}
                   </button>
                   <button
                     type="button"
@@ -510,7 +520,7 @@ export function BoardPage() {
                     }`}
                   >
                     <GitCommitHorizontal className="h-3.5 w-3.5" />
-                    Commits por confirmar
+                    {t('board.onlySuggestedCommits')}
                   </button>
                   {selectedProject.methodology === 'SCRUM' && (
                     <button
@@ -523,7 +533,7 @@ export function BoardPage() {
                       }`}
                     >
                       <Hash className="h-3.5 w-3.5" />
-                      Sin estimar
+                      {t('board.onlyUnestimated')}
                     </button>
                   )}
                 </div>
@@ -532,10 +542,10 @@ export function BoardPage() {
                   <select
                     value={assigneeFilter}
                     onChange={(e) => setAssigneeFilter(e.target.value)}
-                    aria-label="Filtrar por miembro"
+                    aria-label={t('board.filterMemberAria')}
                     className="w-full rounded-md border border-border-subtle bg-app px-2.5 py-1.5 text-xs text-text-primary outline-none"
                   >
-                    <option value="">Todos los miembros</option>
+                    <option value="">{t('board.allMembers')}</option>
                     {members.map((m) => (
                       <option key={m.userId} value={m.userId}>
                         {m.name}
@@ -546,14 +556,14 @@ export function BoardPage() {
                   <select
                     value={statusFilter}
                     onChange={(e) => setStatusFilter(e.target.value as ItemStatus | 'ALL')}
-                    aria-label="Filtrar por estado"
+                    aria-label={t('board.filterStatusAria')}
                     className="w-full rounded-md border border-border-subtle bg-app px-2.5 py-1.5 text-xs text-text-primary outline-none"
                   >
-                    <option value="ALL">Todos los estados</option>
-                    <option value="BACKLOG">{STATUS_LABELS.BACKLOG}</option>
+                    <option value="ALL">{t('board.allStatuses')}</option>
+                    <option value="BACKLOG">{getStatusLabel('BACKLOG')}</option>
                     {columns.map((st) => (
                       <option key={st} value={st}>
-                        {STATUS_LABELS[st]}
+                        {getStatusLabel(st)}
                       </option>
                     ))}
                   </select>
@@ -562,7 +572,7 @@ export function BoardPage() {
                 {viewMode === 'board' && (
                   <div className="border-t border-border-subtle pt-2.5">
                     <p className="mb-1.5 text-[10px] font-semibold uppercase tracking-wider text-text-secondary">
-                      Tarjetas del tablero
+                      {t('board.boardCards')}
                     </p>
                     <div className="grid grid-cols-2 gap-1 rounded-md border border-border-subtle bg-app p-0.5 text-[11px]">
                       <button
@@ -572,7 +582,7 @@ export function BoardPage() {
                           compactCards ? 'bg-surface text-text-primary' : 'text-text-secondary'
                         }`}
                       >
-                        Compacta
+                        {t('board.compact')}
                       </button>
                       <button
                         type="button"
@@ -581,7 +591,7 @@ export function BoardPage() {
                           !compactCards ? 'bg-surface text-text-primary' : 'text-text-secondary'
                         }`}
                       >
-                        Detallada
+                        {t('board.detailed')}
                       </button>
                     </div>
                   </div>
@@ -617,7 +627,7 @@ export function BoardPage() {
               }`}
             >
               <KanbanSquare className="h-3.5 w-3.5" />
-              Tablero
+              {t('board.viewBoard')}
             </button>
             <button
               type="button"
@@ -629,7 +639,7 @@ export function BoardPage() {
               }`}
             >
               <List className="h-3.5 w-3.5" />
-              Lista
+              {t('board.viewList')}
             </button>
           </div>
 

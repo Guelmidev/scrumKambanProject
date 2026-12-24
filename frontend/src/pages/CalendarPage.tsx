@@ -6,13 +6,17 @@ import {
   Check,
   ChevronLeft,
   ChevronRight,
+  Copy,
+  Download,
   ExternalLink,
   Flag,
   GitCommitHorizontal,
   Loader2,
   Plus,
+  RefreshCw,
   Repeat,
   RotateCcw,
+  Rss,
   Trash2,
   User,
   Users,
@@ -22,6 +26,7 @@ import { calendarApi, itemApi, sprintApi } from '../api/endpoints';
 import { useAuth } from '../context/AuthContext';
 import { useWorkspace } from '../context/WorkspaceContext';
 import { useToast } from '../components/ToastProvider';
+import { useI18n } from '../i18n/I18nContext';
 import { TaskDetailDrawer } from '../components/TaskDetailDrawer';
 import {
   canManageItems,
@@ -44,7 +49,11 @@ import type {
 type CalendarView = 'month' | 'week' | 'day';
 
 const HOUR_HEIGHT = 48; // px per hour in week/day grid
-const DAY_LABELS = ['Lun', 'Mar', 'Mié', 'Jue', 'Vie', 'Sáb', 'Dom'];
+const DAY_LABELS_BY_LOCALE = {
+  es: ['Lun', 'Mar', 'Mié', 'Jue', 'Vie', 'Sáb', 'Dom'],
+  en: ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'],
+  fr: ['Lun', 'Mar', 'Mer', 'Jeu', 'Ven', 'Sam', 'Dim'],
+};
 const HOURS = Array.from({ length: 24 }, (_, i) => i);
 const MILESTONE_EVENT_TYPES = new Set<CalendarEventType>(['PLANNING', 'REVIEW', 'RETRO']);
 const MEETING_EVENT_TYPES = new Set<CalendarEventType>(['DAILY', 'CUSTOM']);
@@ -124,9 +133,9 @@ function getRangeForView(anchor: Date, view: CalendarView): { from: Date; to: Da
   return { from: gridStart, to: endOfLocalDay(days[41]), days };
 }
 
-function formatRangeTitle(anchor: Date, view: CalendarView, days: Date[]): string {
+function formatRangeTitle(anchor: Date, view: CalendarView, days: Date[], intlLocale: string): string {
   if (view === 'day') {
-    return new Intl.DateTimeFormat('es-ES', {
+    return new Intl.DateTimeFormat(intlLocale, {
       weekday: 'long',
       day: 'numeric',
       month: 'long',
@@ -134,10 +143,10 @@ function formatRangeTitle(anchor: Date, view: CalendarView, days: Date[]): strin
     }).format(anchor);
   }
   if (view === 'week' && days.length === 7) {
-    const fmt = new Intl.DateTimeFormat('es-ES', { day: 'numeric', month: 'short' });
+    const fmt = new Intl.DateTimeFormat(intlLocale, { day: 'numeric', month: 'short' });
     return `${fmt.format(days[0])} — ${fmt.format(days[6])} ${days[6].getFullYear()}`;
   }
-  return new Intl.DateTimeFormat('es-ES', { month: 'long', year: 'numeric' }).format(anchor);
+  return new Intl.DateTimeFormat(intlLocale, { month: 'long', year: 'numeric' }).format(anchor);
 }
 
 function makeInstanceKey(entry: CalendarEntry): string {
@@ -148,6 +157,8 @@ export function CalendarPage() {
   const { user } = useAuth();
   const { teams, selectedTeam, selectedProject, loadingProject, openModal } = useWorkspace();
   const { showError, showSuccess, showUndo } = useToast();
+  const { t, locale, intlLocale } = useI18n();
+  const DAY_LABELS = DAY_LABELS_BY_LOCALE[locale];
 
   const [view, setView] = useState<CalendarView>('week');
   const [anchor, setAnchor] = useState<Date>(() => new Date());
@@ -182,6 +193,52 @@ export function CalendarPage() {
 
   // Event modal
   const [eventModalOpen, setEventModalOpen] = useState(false);
+  const [icalModalOpen, setIcalModalOpen] = useState(false);
+  const [icalFeedUrl, setIcalFeedUrl] = useState('');
+  const [icalLoading, setIcalLoading] = useState(false);
+  const [icalRegenerating, setIcalRegenerating] = useState(false);
+  const [icalCopied, setIcalCopied] = useState(false);
+
+  const openIcalModal = async () => {
+    setIcalModalOpen(true);
+    setIcalCopied(false);
+    setIcalLoading(true);
+    try {
+      const res = await calendarApi.getIcalToken();
+      setIcalFeedUrl(`${window.location.origin}${res.feedPath}?lang=${locale}`);
+    } catch (err) {
+      showError(err, t('calendar.icalLoadError'));
+    } finally {
+      setIcalLoading(false);
+    }
+  };
+
+  const handleCopyIcalUrl = async () => {
+    if (!icalFeedUrl) return;
+    try {
+      await navigator.clipboard.writeText(icalFeedUrl);
+      setIcalCopied(true);
+      showSuccess(t('calendar.icalCopied'));
+      window.setTimeout(() => setIcalCopied(false), 2000);
+    } catch {
+      showError(t('calendar.icalCopyError'));
+    }
+  };
+
+  const handleRegenerateIcal = async () => {
+    if (!window.confirm(t('calendar.icalRegenConfirm'))) return;
+    setIcalRegenerating(true);
+    try {
+      const res = await calendarApi.regenerateIcalToken();
+      setIcalFeedUrl(`${window.location.origin}${res.feedPath}?lang=${locale}`);
+      setIcalCopied(false);
+      showSuccess(t('calendar.icalRegenSuccess'));
+    } catch (err) {
+      showError(err, t('calendar.icalRegenError'));
+    } finally {
+      setIcalRegenerating(false);
+    }
+  };
   const [editingEventId, setEditingEventId] = useState<string | null>(null);
   const [evTitle, setEvTitle] = useState('');
   const [evType, setEvType] = useState<CalendarEventType>('CUSTOM');
@@ -582,14 +639,14 @@ export function CalendarPage() {
         <div className="flex flex-wrap items-center gap-3">
           <div className="flex items-center gap-2">
             <CalendarIcon className="h-5 w-5 text-accent" />
-            <h1 className="text-lg font-semibold tracking-tight">Calendario</h1>
+            <h1 className="text-lg font-semibold tracking-tight">{t('calendar.title')}</h1>
           </div>
 
           <div className="inline-flex items-center gap-1 rounded-md border border-border-subtle bg-surface p-0.5">
             <button
               type="button"
               onClick={() => navigate(-1)}
-              aria-label="Anterior"
+              aria-label={t('calendar.prev')}
               className="inline-flex h-7 w-7 items-center justify-center rounded text-text-secondary hover:bg-app hover:text-text-primary cursor-pointer"
             >
               <ChevronLeft className="h-4 w-4" />
@@ -599,12 +656,12 @@ export function CalendarPage() {
               onClick={() => navigate(0)}
               className="rounded px-2.5 py-1 text-xs font-medium text-text-primary hover:bg-app cursor-pointer"
             >
-              Hoy
+              {t('calendar.today')}
             </button>
             <button
               type="button"
               onClick={() => navigate(1)}
-              aria-label="Siguiente"
+              aria-label={t('calendar.next')}
               className="inline-flex h-7 w-7 items-center justify-center rounded text-text-secondary hover:bg-app hover:text-text-primary cursor-pointer"
             >
               <ChevronRight className="h-4 w-4" />
@@ -612,7 +669,7 @@ export function CalendarPage() {
           </div>
 
           <span className="text-sm font-semibold capitalize text-text-primary">
-            {formatRangeTitle(anchor, view, range.days)}
+            {formatRangeTitle(anchor, view, range.days, intlLocale)}
           </span>
 
           {loading && <Loader2 className="h-3.5 w-3.5 animate-spin text-accent" />}
@@ -631,10 +688,19 @@ export function CalendarPage() {
                     : 'text-text-secondary hover:text-text-primary'
                 }`}
               >
-                {v === 'month' ? 'Mes' : v === 'week' ? 'Semana' : 'Día'}
+                {v === 'month' ? t('calendar.month') : v === 'week' ? t('calendar.week') : t('calendar.day')}
               </button>
             ))}
           </div>
+
+          <button
+            type="button"
+            onClick={() => void openIcalModal()}
+            className="inline-flex items-center gap-1.5 rounded-md border border-border-subtle bg-surface px-3 py-2 text-xs font-medium text-text-primary hover:border-accent cursor-pointer"
+          >
+            <Rss className="h-3.5 w-3.5 text-accent" />
+            {t('calendar.subscribeIcs')}
+          </button>
 
           <button
             type="button"
@@ -642,7 +708,7 @@ export function CalendarPage() {
             className="inline-flex items-center gap-1.5 rounded-md bg-accent px-3 py-2 text-xs font-medium text-white hover:bg-accent-hover cursor-pointer"
           >
             <Plus className="h-4 w-4" />
-            Nuevo evento
+            {t('calendar.newEvent')}
           </button>
         </div>
       </div>
@@ -658,7 +724,7 @@ export function CalendarPage() {
             }`}
           >
             <Users className="h-3.5 w-3.5" />
-            Todo el equipo
+            {t('calendar.allTeam')}
           </button>
           <button
             type="button"
@@ -668,7 +734,7 @@ export function CalendarPage() {
             }`}
           >
             <User className="h-3.5 w-3.5" />
-            Mis tareas
+            {t('calendar.myTasks')}
           </button>
         </div>
 
@@ -681,7 +747,7 @@ export function CalendarPage() {
               : 'border-border-subtle bg-surface text-text-secondary'
           }`}
         >
-          Tareas
+          {t('calendar.tasks')}
         </button>
 
         <button
@@ -693,7 +759,7 @@ export function CalendarPage() {
               : 'border-border-subtle bg-surface text-text-secondary'
           }`}
         >
-          Reuniones
+          {t('calendar.meetings')}
         </button>
 
         <button
@@ -706,25 +772,25 @@ export function CalendarPage() {
           }`}
         >
           <Flag className="h-3 w-3" />
-          Hitos
+          {t('calendar.milestones')}
         </button>
 
         {/* Leyenda compacta */}
         <div className="ml-auto hidden items-center gap-3 text-[11px] text-text-secondary lg:flex">
           <span className="inline-flex items-center gap-1">
-            <span className="h-2.5 w-2.5 rounded-sm bg-sky-500" /> Historia
+            <span className="h-2.5 w-2.5 rounded-sm bg-sky-500" /> {t('calendar.legendStory')}
           </span>
           <span className="inline-flex items-center gap-1">
-            <span className="h-2.5 w-2.5 rounded-sm bg-slate-500" /> Tarea
+            <span className="h-2.5 w-2.5 rounded-sm bg-slate-500" /> {t('calendar.legendTask')}
           </span>
           <span className="inline-flex items-center gap-1">
-            <span className="h-2.5 w-2.5 rounded-sm bg-amber-500" /> Bug
+            <span className="h-2.5 w-2.5 rounded-sm bg-amber-500" /> {t('calendar.legendBug')}
           </span>
           <span className="inline-flex items-center gap-1">
-            <span className="h-2.5 w-2.5 rounded-sm bg-red-500" /> Bloqueada
+            <span className="h-2.5 w-2.5 rounded-sm bg-red-500" /> {t('calendar.legendBlocked')}
           </span>
           <span className="inline-flex items-center gap-1">
-            <span className="h-2.5 w-2.5 rounded-sm bg-accent" /> Reunión
+            <span className="h-2.5 w-2.5 rounded-sm bg-accent" /> {t('calendar.legendMeeting')}
           </span>
         </div>
       </div>
@@ -1371,6 +1437,90 @@ export function CalendarPage() {
         onItemDeleted={handleItemDeleted}
         onTransition={handleTransition}
       />
+
+      {/* Modal de suscripción iCal (.ics) */}
+      {icalModalOpen && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center bg-black/45 p-4 backdrop-blur-[1px]"
+          onClick={() => setIcalModalOpen(false)}
+        >
+          <div
+            className="w-full max-w-lg rounded-xl border border-border-subtle bg-surface-elevated p-5 shadow-xl space-y-4"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="flex items-start justify-between gap-3">
+              <div>
+                <h2 className="flex items-center gap-2 text-base font-semibold text-text-primary">
+                  <Rss className="h-4 w-4 text-accent" />
+                  {t('calendar.icalTitle')}
+                </h2>
+                <p className="mt-1 text-xs text-text-secondary">
+                  {t('calendar.icalSubtitle')}
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setIcalModalOpen(false)}
+                className="rounded-md p-1 text-text-secondary hover:bg-app hover:text-text-primary cursor-pointer"
+                aria-label={t('common.close')}
+              >
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+
+            {icalLoading ? (
+              <div className="flex items-center justify-center py-6 text-xs text-text-secondary">
+                <Loader2 className="mr-2 h-4 w-4 animate-spin text-accent" />
+                {t('calendar.icalGenerating')}
+              </div>
+            ) : (
+              <div className="space-y-3">
+                <div className="flex items-center gap-2">
+                  <input
+                    type="text"
+                    readOnly
+                    value={icalFeedUrl}
+                    className="min-w-0 flex-1 rounded-md border border-border-subtle bg-app px-3 py-2 font-mono text-xs text-text-primary outline-none"
+                  />
+                  <button
+                    type="button"
+                    onClick={() => void handleCopyIcalUrl()}
+                    className="inline-flex shrink-0 items-center gap-1.5 rounded-md bg-accent px-3 py-2 text-xs font-medium text-white hover:bg-accent-hover cursor-pointer"
+                  >
+                    {icalCopied ? <Check className="h-3.5 w-3.5" /> : <Copy className="h-3.5 w-3.5" />}
+                    {icalCopied ? t('common.copied') : t('common.copy')}
+                  </button>
+                </div>
+
+                <div className="flex flex-wrap items-center justify-between gap-2 border-t border-border-subtle pt-3">
+                  <a
+                    href={icalFeedUrl}
+                    download="agile-organizer.ics"
+                    className="inline-flex items-center gap-1.5 rounded-md border border-border-subtle bg-surface px-3 py-1.5 text-xs font-medium text-text-primary hover:border-accent"
+                  >
+                    <Download className="h-3.5 w-3.5" />
+                    {t('calendar.icalDownload')}
+                  </a>
+
+                  <button
+                    type="button"
+                    disabled={icalRegenerating}
+                    onClick={() => void handleRegenerateIcal()}
+                    className="inline-flex items-center gap-1.5 rounded-md border border-red-300 bg-red-50 px-3 py-1.5 text-xs font-medium text-red-700 hover:bg-red-100 disabled:opacity-50 dark:border-red-900/70 dark:bg-red-950/30 dark:text-red-300 cursor-pointer"
+                  >
+                    {icalRegenerating ? (
+                      <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                    ) : (
+                      <RefreshCw className="h-3.5 w-3.5" />
+                    )}
+                    {t('calendar.icalRegenerate')}
+                  </button>
+                </div>
+              </div>
+            )}
+          </div>
+        </div>
+      )}
     </div>
   );
 }

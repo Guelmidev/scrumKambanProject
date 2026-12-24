@@ -31,6 +31,9 @@ import type {
   ItemFilterParams,
   LoginRequest,
   NotificationItem,
+  MyWorkResponse,
+  ProjectHealth,
+  CalendarFeedToken,
   Project,
   RegisterRequest,
   RetroNote,
@@ -99,6 +102,11 @@ export const userApi = {
   deleteAvatar() {
     return apiRequest<UserProfile>('/api/users/me/avatar', {
       method: 'DELETE',
+    });
+  },
+  getMyWork() {
+    return apiRequest<MyWorkResponse>('/api/users/me/work', {
+      method: 'GET',
     });
   },
 };
@@ -265,6 +273,8 @@ export const itemApi = {
     if (filters?.blocked !== undefined) params.set('blocked', String(filters.blocked));
     if (filters?.q && filters.q.trim().length > 0) params.set('q', filters.q.trim());
     if (filters?.sprintId) params.set('sprintId', filters.sprintId);
+    if (filters?.page !== undefined) params.set('page', String(filters.page));
+    if (filters?.size !== undefined) params.set('size', String(filters.size));
     const qs = params.toString();
     return apiRequest<BacklogItem[]>(`/api/projects/${projectId}/items${qs ? `?${qs}` : ''}`, {
       method: 'GET',
@@ -451,6 +461,16 @@ export const calendarApi = {
       method: 'DELETE',
     });
   },
+  getIcalToken() {
+    return apiRequest<CalendarFeedToken>('/api/calendar/ical-token', {
+      method: 'GET',
+    });
+  },
+  regenerateIcalToken() {
+    return apiRequest<CalendarFeedToken>('/api/calendar/ical-token/regenerate', {
+      method: 'POST',
+    });
+  },
 };
 
 export const metricsApi = {
@@ -459,6 +479,9 @@ export const metricsApi = {
   },
   getFlowMetrics(projectId: string) {
     return apiRequest<FlowMetrics>(`/api/projects/${projectId}/flow-metrics`, { method: 'GET' });
+  },
+  getProjectHealth(projectId: string) {
+    return apiRequest<ProjectHealth>(`/api/projects/${projectId}/health`, { method: 'GET' });
   },
 };
 

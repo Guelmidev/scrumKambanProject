@@ -2,6 +2,7 @@ import { lazy, Suspense } from 'react';
 import { BrowserRouter, Navigate, Route, Routes } from 'react-router-dom';
 import { Loader2 } from 'lucide-react';
 import { ThemeProvider } from './hooks/useTheme';
+import { I18nProvider, useI18n } from './i18n/I18nContext';
 import { ToastProvider } from './components/ToastProvider';
 import { AuthProvider } from './context/AuthContext';
 import { WorkspaceProvider } from './context/WorkspaceContext';
@@ -21,12 +22,14 @@ const ChatPage = lazy(() => import('./pages/ChatPage').then((m) => ({ default: m
 const ProjectsPage = lazy(() => import('./pages/ProjectsPage').then((m) => ({ default: m.ProjectsPage })));
 const TeamPage = lazy(() => import('./pages/TeamPage').then((m) => ({ default: m.TeamPage })));
 const SettingsPage = lazy(() => import('./pages/SettingsPage').then((m) => ({ default: m.SettingsPage })));
+const MyWorkPage = lazy(() => import('./pages/MyWorkPage').then((m) => ({ default: m.MyWorkPage })));
 
 function PageFallback() {
+  const { t } = useI18n();
   return (
     <div className="flex flex-1 items-center justify-center p-10 text-sm text-text-secondary">
       <Loader2 className="mr-2 h-4 w-4 animate-spin text-accent" />
-      Cargando vista…
+      {t('common.loadingView')}
     </div>
   );
 }
@@ -34,8 +37,9 @@ function PageFallback() {
 export function App() {
   return (
     <BrowserRouter>
-      <ThemeProvider>
-        <ToastProvider>
+      <I18nProvider>
+        <ThemeProvider>
+          <ToastProvider>
           <AuthProvider>
             <WorkspaceProvider>
               <Suspense fallback={<PageFallback />}>
@@ -47,6 +51,7 @@ export function App() {
                   <Route element={<ProtectedRoute />}>
                     <Route element={<AppShell />}>
                       <Route path="/" element={<HomePage />} />
+                      <Route path="/my-work" element={<MyWorkPage />} />
                       <Route path="/board" element={<BoardPage />} />
                       <Route path="/calendar" element={<CalendarPage />} />
                       <Route path="/backlog" element={<BacklogPage />} />
@@ -74,8 +79,9 @@ export function App() {
               </Suspense>
             </WorkspaceProvider>
           </AuthProvider>
-        </ToastProvider>
-      </ThemeProvider>
+          </ToastProvider>
+        </ThemeProvider>
+      </I18nProvider>
     </BrowserRouter>
   );
 }

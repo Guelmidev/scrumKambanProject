@@ -40,6 +40,16 @@ public interface ItemDependencyRepository extends JpaRepository<ItemDependency, 
             """)
     List<ItemDependency> findAllByProjectId(@Param("projectId") UUID projectId);
 
+    @Query("""
+            SELECT d FROM ItemDependency d
+            JOIN FETCH d.item i
+            JOIN FETCH d.dependsOn b
+            WHERE b.id IN :blockerIds
+              AND i.deletedAt IS NULL
+              AND i.status <> com.agileorganizer.item.ItemStatus.DONE
+            """)
+    List<ItemDependency> findActiveDependentsByBlockerIds(@Param("blockerIds") Collection<UUID> blockerIds);
+
     boolean existsByItemIdAndDependsOnId(UUID itemId, UUID dependsOnId);
 
     void deleteByItemIdAndDependsOnId(UUID itemId, UUID dependsOnId);

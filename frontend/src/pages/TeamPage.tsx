@@ -19,11 +19,12 @@ import { itemApi, teamApi } from '../api/endpoints';
 import { useAuth } from '../context/AuthContext';
 import { useWorkspace } from '../context/WorkspaceContext';
 import { useToast } from '../components/ToastProvider';
+import { useI18n } from '../i18n/I18nContext';
 import { Avatar } from '../components/Avatar';
 import {
   canManageTeam,
   formatLocalDate,
-  ROLE_LABELS,
+  getRoleLabel,
 } from '../utils/methodology';
 import type { BacklogItem, Invitation, TeamRole } from '../types/api';
 
@@ -33,6 +34,7 @@ export function TeamPage() {
   const { user } = useAuth();
   const { selectedTeam, selectedProject, refreshTeams, openModal } = useWorkspace();
   const { showError, showSuccess } = useToast();
+  const { t } = useI18n();
 
   const [projectItems, setProjectItems] = useState<BacklogItem[]>([]);
 
@@ -101,9 +103,9 @@ export function TeamPage() {
     return (
       <div className="flex flex-1 items-center justify-center p-6">
         <div className="w-full max-w-md rounded-lg border border-border-subtle bg-surface p-6 text-center">
-          <h1 className="text-base font-semibold">No perteneces a ningún equipo</h1>
+          <h1 className="text-base font-semibold">{t('team.noTeamTitle')}</h1>
           <p className="mt-2 text-sm text-text-secondary">
-            Crea un equipo nuevo o únete mediante un código de invitación.
+            {t('team.noTeamSubtitle')}
           </p>
           <div className="mt-5 flex justify-center gap-2">
             <button
@@ -111,14 +113,14 @@ export function TeamPage() {
               onClick={() => openModal('join')}
               className="rounded-md border border-border-subtle bg-surface px-3.5 py-2 text-sm font-medium text-text-primary hover:bg-app cursor-pointer"
             >
-              Unirme con código
+              {t('team.joinCode')}
             </button>
             <button
               type="button"
               onClick={() => openModal('team')}
               className="rounded-md bg-accent px-3.5 py-2 text-sm font-medium text-white hover:bg-accent-hover cursor-pointer"
             >
-              Crear equipo
+              {t('team.createTeam')}
             </button>
           </div>
         </div>
@@ -134,9 +136,9 @@ export function TeamPage() {
   const handleCopy = async (text: string) => {
     try {
       await navigator.clipboard.writeText(text);
-      showSuccess(`Código ${text} copiado.`);
+      showSuccess(t('team.codeCopied', { code: text }));
     } catch {
-      showError(new Error('No se pudo copiar al portapapeles.'));
+      showError(new Error(t('team.copyError')));
     }
   };
 
@@ -146,19 +148,17 @@ export function TeamPage() {
     try {
       await teamApi.updateMemberRole(selectedTeam.id, userId, { role });
       await refreshTeams(selectedTeam.id);
-      showSuccess('Rol actualizado.');
+      showSuccess(t('team.roleUpdated'));
     } catch (err) {
       if (err instanceof ApiError) setActionError({ message: err.message, actionHint: err.actionHint });
-      showError(err, 'No se pudo cambiar el rol.');
+      showError(err, t('team.roleError'));
     } finally {
       setBusyMemberId(null);
     }
   };
 
   const handleTransferOwner = async (userId: string, memberName: string) => {
-    const ok = window.confirm(
-      `¿Seguro que deseas transferir el rol Owner a ${memberName}? Pasarás a tener otro rol en el equipo.`
-    );
+    const ok = window.confirm(t('team.transferConfirm', { name: memberName }));
     if (!ok) return;
     await handleRoleChange(userId, 'OWNER');
   };
@@ -166,8 +166,8 @@ export function TeamPage() {
   const handleRemoveMember = async (userId: string, memberName: string, isSelf: boolean) => {
     const ok = window.confirm(
       isSelf
-        ? `¿Seguro que quieres salir del equipo «${selectedTeam.name}»?`
-        : `¿Seguro que deseas expulsar a ${memberName} del equipo?`
+        ? t('team.leaveConfirm', { name: selectedTeam.name })
+        : t('team.removeConfirm', { name: memberName })
     );
     if (!ok) return;
 
@@ -176,12 +176,12 @@ export function TeamPage() {
     try {
       await teamApi.removeMember(selectedTeam.id, userId);
       await refreshTeams(isSelf ? undefined : selectedTeam.id);
-      showSuccess(isSelf ? 'Has salido del equipo.' : `${memberName} ha sido expulsado.`);
+      showSuccess(isSelf ? t('team.leftToast') : t('team.removedToast', { name: memberName }));
     } catch (err) {
       if (err instanceof ApiError) {
         setActionError({ message: err.message, actionHint: err.actionHint });
       }
-      showError(err, 'No se pudo completar la operación.');
+      showError(err, t('team.removeError'));
     } finally {
       setBusyMemberId(null);
     }
@@ -200,9 +200,9 @@ export function TeamPage() {
       });
       await refreshTeams(selectedTeam.id);
       setCodeMaxUses('');
-      showSuccess('Código de invitación generado.');
+      showSuccess(t('team.codeGenerated'));
     } catch (err) {
-      showError(err, 'No se pudo generar el código.');
+      showError(err, t('team.codeError'));
     } finally {
       setCreatingCode(false);
     }
@@ -219,9 +219,9 @@ export function TeamPage() {
         maxUses: inv.maxUses ?? undefined,
       });
       await refreshTeams(selectedTeam.id);
-      showSuccess('Código regenerado. El anterior ha sido revocado.');
+      showSuccess(t('team.codeRegenerated'));
     } catch (err) {
-      showError(err, 'No se pudo regenerar el código.');
+      showError(err, t('team.codeRegenError'));
     } finally {
       setRegeneratingId(null);
     }
@@ -240,9 +240,9 @@ export function TeamPage() {
       });
       await refreshTeams(selectedTeam.id);
       setTargetEmail('');
-      showSuccess('Invitación por email enviada.');
+      showSuccess(t('team.emailSent'));
     } catch (err) {
-      showError(err, 'No se pudo enviar la invitación.');
+      showError(err, t('team.emailError'));
     } finally {
       setCreatingEmail(false);
     }
@@ -253,26 +253,24 @@ export function TeamPage() {
     try {
       await teamApi.revokeInvitation(selectedTeam.id, invId);
       await refreshTeams(selectedTeam.id);
-      showSuccess('Invitación revocada.');
+      showSuccess(t('team.invRevoked'));
     } catch (err) {
-      showError(err, 'No se pudo revocar la invitación.');
+      showError(err, t('team.invRevokeError'));
     } finally {
       setRevokingId(null);
     }
   };
 
   const handleDeleteTeam = async () => {
-    const ok = window.confirm(
-      `Esta acción eliminará permanentemente el equipo «${selectedTeam.name}» y todos sus proyectos. ¿Continuar?`
-    );
+    const ok = window.confirm(t('team.deleteConfirm', { name: selectedTeam.name }));
     if (!ok) return;
     setDeletingTeam(true);
     try {
       await teamApi.deleteTeam(selectedTeam.id);
       await refreshTeams();
-      showSuccess('Equipo eliminado.');
+      showSuccess(t('team.deletedToast'));
     } catch (err) {
-      showError(err, 'No se pudo eliminar el equipo.');
+      showError(err, t('team.deleteError'));
     } finally {
       setDeletingTeam(false);
     }
@@ -285,11 +283,11 @@ export function TeamPage() {
         <div>
           <div className="flex items-center gap-2">
             <Users className="h-5 w-5 text-accent" />
-            <h1 className="text-lg font-semibold tracking-tight">Equipo: {selectedTeam.name}</h1>
+            <h1 className="text-lg font-semibold tracking-tight">{t('team.title')}: {selectedTeam.name}</h1>
           </div>
           <p className="mt-1 text-xs text-text-secondary">
-            {selectedTeam.members.length} miembros · Tu rol:{' '}
-            <strong className="text-text-primary">{ROLE_LABELS[selectedTeam.myRole]}</strong>
+            {t('team.subtitle', { count: selectedTeam.members.length })}{' '}
+            <strong className="text-text-primary">{getRoleLabel(selectedTeam.myRole)}</strong>
           </p>
         </div>
       </div>
@@ -310,7 +308,7 @@ export function TeamPage() {
           <button
             type="button"
             onClick={() => setActionError(null)}
-            aria-label="Cerrar alerta"
+            aria-label={t('team.closeAlertAria')}
             className="text-red-700 hover:opacity-75 dark:text-red-300 cursor-pointer"
           >
             <X className="h-4 w-4" />
@@ -321,19 +319,19 @@ export function TeamPage() {
       {/* Tabla de miembros */}
       <section className="overflow-hidden rounded-lg border border-border-subtle bg-surface">
         <div className="border-b border-border-subtle px-5 py-3.5">
-          <h2 className="text-sm font-semibold text-text-primary">Miembros</h2>
+          <h2 className="text-sm font-semibold text-text-primary">{t('team.membersTitle')}</h2>
         </div>
 
         <div className="overflow-x-auto">
           <table className="w-full min-w-[680px] border-collapse text-left text-xs">
             <thead>
               <tr className="border-b border-border-subtle bg-app/70 text-[11px] font-semibold uppercase tracking-wide text-text-secondary">
-                <th className="px-5 py-2.5">Miembro</th>
-                <th className="px-3 py-2.5">Email</th>
-                <th className="px-3 py-2.5">GitHub</th>
-                <th className="px-3 py-2.5">Carga activa</th>
-                <th className="px-3 py-2.5">Rol</th>
-                <th className="px-5 py-2.5 text-right">Acciones</th>
+                <th className="px-5 py-2.5">{t('team.colMember')}</th>
+                <th className="px-3 py-2.5">{t('team.colEmail')}</th>
+                <th className="px-3 py-2.5">{t('team.colGithub')}</th>
+                <th className="px-3 py-2.5">{t('team.colWorkload')}</th>
+                <th className="px-3 py-2.5">{t('team.colRole')}</th>
+                <th className="px-5 py-2.5 text-right">{t('team.colActions')}</th>
               </tr>
             </thead>
             <tbody className="divide-y divide-border-subtle">
@@ -352,12 +350,12 @@ export function TeamPage() {
                             {member.name}
                             {isSelf && (
                               <span className="ml-1.5 text-[10px] font-normal text-text-secondary">
-                                (tú)
+                                {t('team.youBadge')}
                               </span>
                             )}
                           </p>
                           <p className="text-[10px] text-text-secondary">
-                            Desde {formatLocalDate(member.joinedAt)}
+                            {t('team.since', { date: formatLocalDate(member.joinedAt) })}
                           </p>
                         </div>
                       </div>
@@ -374,18 +372,18 @@ export function TeamPage() {
                           <Link
                             to={selectedProject ? `/projects/${selectedProject.id}/board?assigneeId=${member.userId}` : `/board?assigneeId=${member.userId}`}
                             className="inline-flex flex-col gap-1 min-w-[110px] group"
-                            title="Ver sus tareas en el tablero"
+                            title={t('team.workloadTooltip')}
                           >
                             <div className="flex items-center gap-1.5 text-[11px] tabular-nums">
                               <span className="font-semibold text-text-primary group-hover:text-accent">
-                                {wl.active} activa{wl.active === 1 ? '' : 's'}
+                                {t(wl.active === 1 ? 'team.activeOne' : 'team.activeMany', { count: wl.active })}
                               </span>
                               {wl.points > 0 && (
                                 <span className="text-text-secondary">· {wl.points}p</span>
                               )}
                               {wl.blocked > 0 && (
                                 <span className="ao-badge-danger rounded border px-1 text-[10px] font-medium">
-                                  {wl.blocked} blq
+                                  {t('team.blockedShort', { count: wl.blocked })}
                                 </span>
                               )}
                             </div>
@@ -409,12 +407,12 @@ export function TeamPage() {
                           onChange={(e) =>
                             void handleRoleChange(member.userId, e.target.value as TeamRole)
                           }
-                          aria-label={`Rol de ${member.name}`}
+                          aria-label={t('team.roleAria', { name: member.name })}
                           className="rounded border border-border-subtle bg-app px-2 py-1 text-xs text-text-primary outline-none focus:border-accent cursor-pointer disabled:opacity-50"
                         >
                           {ASSIGNABLE_ROLES.map((r) => (
                             <option key={r} value={r}>
-                              {ROLE_LABELS[r]}
+                              {getRoleLabel(r)}
                             </option>
                           ))}
                         </select>
@@ -427,7 +425,7 @@ export function TeamPage() {
                           }`}
                         >
                           {isMemberOwner && <Crown className="h-3 w-3" />}
-                          {ROLE_LABELS[member.role]}
+                          {getRoleLabel(member.role)}
                         </span>
                       )}
                     </td>
@@ -441,7 +439,7 @@ export function TeamPage() {
                             className="inline-flex items-center gap-1 rounded-md border border-border-subtle bg-surface px-2.5 py-1 text-[11px] font-medium text-text-primary hover:border-accent hover:text-accent disabled:opacity-50 cursor-pointer"
                           >
                             <Crown className="h-3 w-3" />
-                            Transferir Owner
+                            {t('team.transferOwner')}
                           </button>
                         )}
 
@@ -453,7 +451,7 @@ export function TeamPage() {
                             className="inline-flex items-center gap-1 rounded-md border border-red-300 px-2.5 py-1 text-[11px] font-medium text-red-700 hover:bg-red-50 disabled:opacity-50 dark:border-red-900/70 dark:text-red-300 dark:hover:bg-red-950/30 cursor-pointer"
                           >
                             <LogOut className="h-3 w-3" />
-                            Salir
+                            {t('team.leaveBtn')}
                           </button>
                         ) : canManage && !isMemberOwner ? (
                           <button
@@ -463,7 +461,7 @@ export function TeamPage() {
                             className="inline-flex items-center gap-1 rounded-md border border-red-300 px-2.5 py-1 text-[11px] font-medium text-red-700 hover:bg-red-50 disabled:opacity-50 dark:border-red-900/70 dark:text-red-300 dark:hover:bg-red-950/30 cursor-pointer"
                           >
                             <UserMinus className="h-3 w-3" />
-                            Expulsar
+                            {t('team.removeBtn')}
                           </button>
                         ) : null}
                       </div>
@@ -483,13 +481,13 @@ export function TeamPage() {
           <section className="rounded-lg border border-border-subtle bg-surface p-5 space-y-4">
             <div className="flex items-center gap-2">
               <KeyRound className="h-4 w-4 text-accent" />
-              <h2 className="text-sm font-semibold text-text-primary">Invitaciones por código</h2>
+              <h2 className="text-sm font-semibold text-text-primary">{t('team.codeInvTitle')}</h2>
             </div>
 
             <form onSubmit={handleCreateCode} className="flex flex-wrap items-end gap-2">
               <div className="flex-1 min-w-[120px]">
                 <label htmlFor="inv-code-role" className="block text-[11px] font-medium text-text-secondary">
-                  Rol asignado
+                  {t('team.assignedRole')}
                 </label>
                 <select
                   id="inv-code-role"
@@ -499,14 +497,14 @@ export function TeamPage() {
                 >
                   {ASSIGNABLE_ROLES.map((r) => (
                     <option key={r} value={r}>
-                      {ROLE_LABELS[r]}
+                      {getRoleLabel(r)}
                     </option>
                   ))}
                 </select>
               </div>
               <div className="w-28">
                 <label htmlFor="inv-code-max" className="block text-[11px] font-medium text-text-secondary">
-                  Máx. usos
+                  {t('team.maxUses')}
                 </label>
                 <input
                   id="inv-code-max"
@@ -514,7 +512,7 @@ export function TeamPage() {
                   min={1}
                   value={codeMaxUses}
                   onChange={(e) => setCodeMaxUses(e.target.value)}
-                  placeholder="Ilimitado"
+                  placeholder={t('team.unlimited')}
                   className="mt-1 w-full rounded-md border border-border-subtle bg-app px-2.5 py-1.5 text-xs text-text-primary outline-none focus:border-accent"
                 />
               </div>
@@ -524,13 +522,13 @@ export function TeamPage() {
                 className="inline-flex items-center gap-1.5 rounded-md bg-accent px-3 py-2 text-xs font-medium text-white hover:bg-accent-hover disabled:opacity-60 cursor-pointer"
               >
                 {creatingCode && <Loader2 className="h-3.5 w-3.5 animate-spin" />}
-                Generar código
+                {t('team.generateCode')}
               </button>
             </form>
 
             <div className="space-y-2">
               {codeInvitations.length === 0 ? (
-                <p className="text-xs text-text-secondary">No hay códigos activos.</p>
+                <p className="text-xs text-text-secondary">{t('team.noCodes')}</p>
               ) : (
                 codeInvitations.map((inv) => (
                   <div
@@ -542,7 +540,7 @@ export function TeamPage() {
                         {inv.code}
                       </p>
                       <p className="text-[11px] text-text-secondary">
-                        Rol: {ROLE_LABELS[inv.role]} · Usos: {inv.usedCount ?? 0}
+                        {t('team.codeMeta', { role: getRoleLabel(inv.role), used: inv.usedCount ?? 0 })}
                         {inv.maxUses ? ` / ${inv.maxUses}` : ''}
                       </p>
                     </div>
@@ -551,8 +549,8 @@ export function TeamPage() {
                         <button
                           type="button"
                           onClick={() => void handleCopy(inv.code!)}
-                          title="Copiar código"
-                          aria-label="Copiar código"
+                          title={t('team.copyCodeAria')}
+                          aria-label={t('team.copyCodeAria')}
                           className="inline-flex h-8 w-8 items-center justify-center rounded-md border border-border-subtle bg-surface text-text-secondary hover:text-text-primary cursor-pointer"
                         >
                           <Copy className="h-3.5 w-3.5" />
@@ -562,8 +560,8 @@ export function TeamPage() {
                         type="button"
                         disabled={regeneratingId === inv.id}
                         onClick={() => void handleRegenerateCode(inv)}
-                        title="Regenerar código"
-                        aria-label="Regenerar código"
+                        title={t('team.regenCodeAria')}
+                        aria-label={t('team.regenCodeAria')}
                         className="inline-flex h-8 w-8 items-center justify-center rounded-md border border-border-subtle bg-surface text-text-secondary hover:text-accent disabled:opacity-50 cursor-pointer"
                       >
                         {regeneratingId === inv.id ? (
@@ -576,8 +574,8 @@ export function TeamPage() {
                         type="button"
                         disabled={revokingId === inv.id}
                         onClick={() => void handleRevoke(inv.id)}
-                        title="Revocar código"
-                        aria-label="Revocar código"
+                        title={t('team.revokeCodeAria')}
+                        aria-label={t('team.revokeCodeAria')}
                         className="inline-flex h-8 w-8 items-center justify-center rounded-md border border-border-subtle bg-surface text-text-secondary hover:text-red-600 disabled:opacity-50 cursor-pointer"
                       >
                         <Trash2 className="h-3.5 w-3.5" />
@@ -593,13 +591,13 @@ export function TeamPage() {
           <section className="rounded-lg border border-border-subtle bg-surface p-5 space-y-4">
             <div className="flex items-center gap-2">
               <Mail className="h-4 w-4 text-accent" />
-              <h2 className="text-sm font-semibold text-text-primary">Invitaciones por email</h2>
+              <h2 className="text-sm font-semibold text-text-primary">{t('team.emailInvTitle')}</h2>
             </div>
 
             <form onSubmit={handleCreateEmailInvite} className="flex flex-wrap items-end gap-2">
               <div className="flex-1 min-w-[180px]">
                 <label htmlFor="inv-email" className="block text-[11px] font-medium text-text-secondary">
-                  Correo electrónico
+                  {t('team.emailLabel')}
                 </label>
                 <input
                   id="inv-email"
@@ -607,13 +605,13 @@ export function TeamPage() {
                   required
                   value={targetEmail}
                   onChange={(e) => setTargetEmail(e.target.value)}
-                  placeholder="companero@empresa.com"
+                  placeholder={t('team.emailPlaceholder')}
                   className="mt-1 w-full rounded-md border border-border-subtle bg-app px-2.5 py-1.5 text-xs text-text-primary outline-none focus:border-accent"
                 />
               </div>
               <div className="w-32">
                 <label htmlFor="inv-email-role" className="block text-[11px] font-medium text-text-secondary">
-                  Rol
+                  {t('team.colRole')}
                 </label>
                 <select
                   id="inv-email-role"
@@ -623,7 +621,7 @@ export function TeamPage() {
                 >
                   {ASSIGNABLE_ROLES.map((r) => (
                     <option key={r} value={r}>
-                      {ROLE_LABELS[r]}
+                      {getRoleLabel(r)}
                     </option>
                   ))}
                 </select>
@@ -634,13 +632,13 @@ export function TeamPage() {
                 className="inline-flex items-center gap-1.5 rounded-md bg-accent px-3 py-2 text-xs font-medium text-white hover:bg-accent-hover disabled:opacity-60 cursor-pointer"
               >
                 {creatingEmail && <Loader2 className="h-3.5 w-3.5 animate-spin" />}
-                Invitar
+                {t('team.inviteBtn')}
               </button>
             </form>
 
             <div className="space-y-2">
               {emailInvitations.length === 0 ? (
-                <p className="text-xs text-text-secondary">No hay invitaciones por email pendientes.</p>
+                <p className="text-xs text-text-secondary">{t('team.noEmailInv')}</p>
               ) : (
                 emailInvitations.map((inv) => (
                   <div
@@ -652,7 +650,7 @@ export function TeamPage() {
                         {inv.targetEmail}
                       </p>
                       <p className="text-[11px] text-text-secondary">
-                        Rol: {ROLE_LABELS[inv.role]}
+                        {t('team.rolePrefix', { role: getRoleLabel(inv.role) })}
                       </p>
                     </div>
                     <button
@@ -662,7 +660,7 @@ export function TeamPage() {
                       className="inline-flex items-center gap-1 rounded-md border border-border-subtle bg-surface px-2.5 py-1 text-[11px] font-medium text-text-secondary hover:text-red-600 disabled:opacity-50 cursor-pointer"
                     >
                       <Trash2 className="h-3 w-3" />
-                      Revocar
+                      {t('team.revokeBtn')}
                     </button>
                   </div>
                 ))
@@ -678,10 +676,10 @@ export function TeamPage() {
           <div className="flex flex-wrap items-center justify-between gap-3">
             <div>
               <h2 className="text-sm font-semibold text-red-700 dark:text-red-400">
-                Eliminar equipo
+                {t('team.dangerTitle')}
               </h2>
               <p className="mt-0.5 text-xs text-text-secondary">
-                Elimina permanentemente el equipo «{selectedTeam.name}», sus proyectos y tareas.
+                {t('team.dangerDesc', { name: selectedTeam.name })}
               </p>
             </div>
             <button
@@ -695,7 +693,7 @@ export function TeamPage() {
               ) : (
                 <Trash2 className="h-3.5 w-3.5" />
               )}
-              Eliminar equipo
+              {t('team.dangerTitle')}
             </button>
           </div>
         </section>

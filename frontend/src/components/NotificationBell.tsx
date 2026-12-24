@@ -5,6 +5,7 @@ import { notificationApi, teamApi } from '../api/endpoints';
 import { useAuth } from '../context/AuthContext';
 import { useWorkspace } from '../context/WorkspaceContext';
 import { useToast } from './ToastProvider';
+import { useI18n } from '../i18n/I18nContext';
 import { formatLocalDateTime } from '../utils/methodology';
 import type { NotificationItem, NotificationType } from '../types/api';
 
@@ -38,6 +39,7 @@ export function NotificationBell() {
   const { user } = useAuth();
   const { openModal, teams, selectTeam, selectProject, refreshTeams } = useWorkspace();
   const { showError, showSuccess } = useToast();
+  const { t } = useI18n();
 
   const [open, setOpen] = useState(false);
   const [items, setItems] = useState<NotificationItem[]>([]);
@@ -175,7 +177,7 @@ export function NotificationBell() {
       <button
         type="button"
         onClick={() => setOpen((prev) => !prev)}
-        aria-label="Notificaciones"
+        aria-label={t('shell.notificationsAria')}
         title="Notificaciones"
         className="relative inline-flex h-9 w-9 items-center justify-center rounded-md border border-border-subtle bg-surface text-text-secondary transition-colors hover:text-text-primary cursor-pointer"
       >

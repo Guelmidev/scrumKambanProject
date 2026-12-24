@@ -19,12 +19,13 @@ import { ApiError } from '../api/client';
 import { chatApi, itemApi, sprintApi } from '../api/endpoints';
 import { useWorkspace } from '../context/WorkspaceContext';
 import { useToast } from '../components/ToastProvider';
+import { useI18n } from '../i18n/I18nContext';
 import {
   canManageSprints,
   formatDateOnly,
-  RETRO_CATEGORY_LABELS,
-  SPRINT_STATUS_LABELS,
-  STATUS_LABELS,
+  getRetroCategoryLabel,
+  getSprintStatusLabel,
+  getStatusLabel,
   toLocalDateInput,
 } from '../utils/methodology';
 import type {
@@ -51,6 +52,7 @@ const RETRO_COLUMNS: { category: RetroCategory; accent: string }[] = [
 export function SprintsPage() {
   const { selectedTeam, selectedProject, loadingProject, openModal } = useWorkspace();
   const { showError, showSuccess } = useToast();
+  const { t } = useI18n();
 
   const [sprints, setSprints] = useState<Sprint[]>([]);
   const [items, setItems] = useState<BacklogItem[]>([]);
@@ -124,13 +126,13 @@ export function SprintsPage() {
       });
     } catch (err) {
       if (reqId !== dataReqIdRef.current) return;
-      showError(err, 'No se pudieron cargar los sprints.');
+      showError(err, t('sprints.loadError'));
     } finally {
       if (reqId === dataReqIdRef.current) {
         setLoading(false);
       }
     }
-  }, [selectedProject?.id, selectedProject?.methodology, showError]);
+  }, [selectedProject?.id, selectedProject?.methodology, showError, t]);
 
   useEffect(() => {
     setActionError(null);
@@ -151,13 +153,13 @@ export function SprintsPage() {
       setRetroNotes(notes);
     } catch (err) {
       if (reqId !== retroReqIdRef.current) return;
-      showError(err, 'No se pudo cargar la retrospectiva.');
+      showError(err, t('sprints.retroLoadError'));
     } finally {
       if (reqId === retroReqIdRef.current) {
         setLoadingRetro(false);
       }
     }
-  }, [showError]);
+  }, [showError, t]);
 
   useEffect(() => {
     void loadRetro(retroSprintId);
@@ -233,7 +235,7 @@ export function SprintsPage() {
         setSprints((prev) => prev.map((s) => (s.id === updated.id ? updated : s)));
         setCreateOpen(false);
         setEditingSprint(null);
-        showSuccess(`Sprint «${updated.name}» actualizado.`);
+        showSuccess(t('sprints.updatedToast', { name: updated.name }));
       } else {
         const created = await sprintApi.createSprint(selectedProject.id, {
           name: name.trim(),
@@ -245,33 +247,33 @@ export function SprintsPage() {
         setCreateOpen(false);
         setName('');
         setGoal('');
-        showSuccess(`Sprint «${created.name}» creado.`);
+        showSuccess(t('sprints.createdToast', { name: created.name }));
       }
     } catch (err) {
       if (err instanceof ApiError) {
         setActionError({ message: err.message, actionHint: err.actionHint });
       }
-      showError(err, editingSprint ? 'No se pudo actualizar el sprint.' : 'No se pudo crear el sprint.');
+      showError(err, editingSprint ? t('sprints.updateError') : t('sprints.createError'));
     } finally {
       setCreating(false);
     }
   };
 
   const handleDeleteSprint = async (sprint: Sprint) => {
-    if (!window.confirm(`¿Eliminar el sprint «${sprint.name}»? Sus tareas volverán al Backlog.`)) {
+    if (!window.confirm(t('sprints.deleteConfirm', { name: sprint.name }))) {
       return;
     }
     setDeletingId(sprint.id);
     setActionError(null);
     try {
       await sprintApi.deleteSprint(sprint.id);
-      showSuccess(`Sprint «${sprint.name}» eliminado.`);
+      showSuccess(t('sprints.deletedToast', { name: sprint.name }));
       await loadData();
     } catch (err) {
       if (err instanceof ApiError) {
         setActionError({ message: err.message, actionHint: err.actionHint });
       }
-      showError(err, 'No se pudo eliminar el sprint.');
+      showError(err, t('sprints.deleteError'));
     } finally {
       setDeletingId(null);
     }
@@ -284,12 +286,12 @@ export function SprintsPage() {
       const started = await sprintApi.startSprint(sprint.id);
       setSprints((prev) => prev.map((s) => (s.id === started.id ? started : s)));
       setRetroSprintId(started.id);
-      showSuccess(`Sprint «${started.name}» iniciado. Ceremonias generadas en el calendario.`);
+      showSuccess(t('sprints.startedToast', { name: started.name }));
     } catch (err) {
       if (err instanceof ApiError) {
         setActionError({ message: err.message, actionHint: err.actionHint });
       }
-      showError(err, 'No se pudo iniciar el sprint.');
+      showError(err, t('sprints.startError'));
     } finally {
       setStartingId(null);
     }
@@ -313,27 +315,27 @@ export function SprintsPage() {
     const retroForSprint = sprint.id === retroSprintId ? retroNotes : [];
 
     return [
-      `## Acta de ${sprint.name} (${SPRINT_STATUS_LABELS[sprint.status]})`,
-      sprint.goal ? `**Objetivo:** ${sprint.goal}` : '',
-      `**Velocidad:** ${donePts} / ${totalPts} pts · **Completadas:** ${done.length} · **Pendientes:** ${pending.length}`,
+      t('sprints.summaryMinutesTitle', { name: sprint.name, status: getSprintStatusLabel(sprint.status) }),
+      sprint.goal ? t('sprints.summaryGoal', { goal: sprint.goal }) : '',
+      t('sprints.summaryStats', { donePts, totalPts, done: done.length, pending: pending.length }),
       '',
-      `### Completadas (${done.length})`,
+      t('sprints.summaryDoneHeading', { count: done.length }),
       ...(done.length > 0
-        ? done.map((i) => `- **${i.itemKey}** ${i.title}${i.latestCommitUrl ? ` — [Ver código](${i.latestCommitUrl})` : ''}`)
-        : ['- Ninguna']),
+        ? done.map((i) => `- **${i.itemKey}** ${i.title}${i.latestCommitUrl ? ` — [${t('sprints.summaryViewCode')}](${i.latestCommitUrl})` : ''}`)
+        : [t('sprints.summaryNone')]),
       '',
-      `### En curso / Pendientes (${inProgress.length})`,
+      t('sprints.summaryPendingHeading', { count: inProgress.length }),
       ...(inProgress.length > 0
-        ? inProgress.map((i) => `- **${i.itemKey}** ${i.title} (${STATUS_LABELS[i.status]})`)
-        : ['- Ninguna']),
+        ? inProgress.map((i) => `- **${i.itemKey}** ${i.title} (${getStatusLabel(i.status)})`)
+        : [t('sprints.summaryNone')]),
       ...(blocked.length > 0
-        ? ['', `### Bloqueadas (${blocked.length})`, ...blocked.map((i) => `- **${i.itemKey}** ${i.title}: ${i.blockReason || 'Sin motivo'}`)]
+        ? ['', t('sprints.summaryBlockedHeading', { count: blocked.length }), ...blocked.map((i) => `- **${i.itemKey}** ${i.title}: ${i.blockReason || t('sprints.summaryNoReason')}`)]
         : []),
       ...(retroForSprint.length > 0
         ? [
             '',
-            `### Retrospectiva (${retroForSprint.length} notas)`,
-            ...retroForSprint.slice(0, 6).map((n) => `- [${RETRO_CATEGORY_LABELS[n.category]}] ${n.content}`),
+            t('sprints.summaryRetroHeading', { count: retroForSprint.length }),
+            ...retroForSprint.slice(0, 6).map((n) => `- [${getRetroCategoryLabel(n.category)}] ${n.content}`),
           ]
         : []),
     ]
@@ -350,9 +352,9 @@ export function SprintsPage() {
         projectId: selectedProject.id,
         content: buildSprintSummaryMarkdown(sprint),
       });
-      showSuccess(`Acta de «${sprint.name}» publicada en #${selectedProject.name}.`);
+      showSuccess(t('sprints.publishedToast', { name: sprint.name, project: selectedProject.name }));
     } catch (err) {
-      showError(err, 'No se pudo publicar el acta en el canal del proyecto.');
+      showError(err, t('sprints.publishError'));
     } finally {
       setPublishingSprintId(null);
     }
@@ -363,8 +365,8 @@ export function SprintsPage() {
     if (!closingSprint) return;
     if (carryOverTarget === 'SPRINT' && !nextSprintId) {
       setActionError({
-        message: 'Debes seleccionar un sprint planificado de destino.',
-        actionHint: 'Crea un sprint planificado o elige devolver las tareas al Backlog.',
+        message: t('sprints.closeSelectSprintErr'),
+        actionHint: t('sprints.closeSelectSprintHint'),
       });
       return;
     }
@@ -387,8 +389,8 @@ export function SprintsPage() {
       }
       showSuccess(
         publishSummaryOnClose
-          ? `Sprint «${closingSprint.name}» cerrado y acta publicada en el chat del proyecto.`
-          : `Sprint «${closingSprint.name}» cerrado correctamente.`
+          ? t('sprints.closedWithSummaryToast', { name: closingSprint.name })
+          : t('sprints.closedToast', { name: closingSprint.name })
       );
       setClosingSprint(null);
       await loadData();
@@ -396,7 +398,7 @@ export function SprintsPage() {
       if (err instanceof ApiError) {
         setActionError({ message: err.message, actionHint: err.actionHint });
       }
-      showError(err, 'No se pudo cerrar el sprint.');
+      showError(err, t('sprints.closeError'));
     } finally {
       setClosingBusy(false);
     }
@@ -412,7 +414,7 @@ export function SprintsPage() {
       setRetroNotes((prev) => [...prev, note]);
       setRetroDrafts((prev) => ({ ...prev, [category]: '' }));
     } catch (err) {
-      showError(err, 'No se pudo añadir la nota de retrospectiva.');
+      showError(err, t('sprints.retroAddError'));
     } finally {
       setAddingRetro(null);
     }
@@ -424,10 +426,10 @@ export function SprintsPage() {
     try {
       const updated = await sprintApi.convertRetroNote(retroSprintId, note.id);
       setRetroNotes((prev) => prev.map((n) => (n.id === updated.id ? updated : n)));
-      showSuccess(`Tarea ${updated.convertedItemKey ?? ''} creada en el Backlog.`);
+      showSuccess(t('sprints.retroConvertedToast', { key: updated.convertedItemKey ?? '' }));
       await loadData();
     } catch (err) {
-      showError(err, 'No se pudo convertir la acción en tarea.');
+      showError(err, t('sprints.retroConvertError'));
     } finally {
       setConvertingNoteId(null);
     }
@@ -438,9 +440,9 @@ export function SprintsPage() {
 
     try {
       await navigator.clipboard.writeText(lines);
-      showSuccess(`Resumen de «${sprint.name}» copiado.`);
+      showSuccess(t('sprints.summaryCopiedToast', { name: sprint.name }));
     } catch {
-      showError(new Error('No se pudo copiar el resumen al portapapeles.'));
+      showError(new Error(t('sprints.summaryCopyError')));
     }
   };
 
@@ -448,7 +450,7 @@ export function SprintsPage() {
     return (
       <div className="flex flex-1 items-center justify-center p-10 text-sm text-text-secondary">
         <Loader2 className="mr-2 h-4 w-4 animate-spin text-accent" />
-        Cargando proyecto…
+        {t('sprints.loadingProject')}
       </div>
     );
   }
@@ -457,23 +459,23 @@ export function SprintsPage() {
     return (
       <div className="flex flex-1 items-center justify-center p-6">
         <div className="w-full max-w-md rounded-lg border border-border-subtle bg-surface p-6 text-center">
-          <h1 className="text-base font-semibold">Selecciona o crea un proyecto</h1>
+          <h1 className="text-base font-semibold">{t('sprints.noProjectTitle')}</h1>
           <p className="mt-2 text-sm text-text-secondary">
-            Necesitas un proyecto Scrum activo para gestionar sprints.
+            {t('sprints.noProjectSubtitle')}
           </p>
           <div className="mt-5 flex justify-center gap-2">
             <Link
               to="/"
               className="rounded-md border border-border-subtle bg-surface px-3.5 py-2 text-sm font-medium text-text-primary hover:bg-app"
             >
-              Volver al inicio
+              {t('common.backHome')}
             </Link>
             <button
               type="button"
               onClick={() => openModal(selectedTeam ? 'project' : 'team')}
               className="rounded-md bg-accent px-3.5 py-2 text-sm font-medium text-white hover:bg-accent-hover cursor-pointer"
             >
-              {selectedTeam ? 'Crear proyecto' : 'Crear equipo'}
+              {selectedTeam ? t('sprints.createProject') : t('sprints.createTeam')}
             </button>
           </div>
         </div>
@@ -488,23 +490,22 @@ export function SprintsPage() {
           <div className="mx-auto flex h-10 w-10 items-center justify-center rounded-md border border-border-subtle bg-app text-text-secondary">
             <IterationCcw className="h-5 w-5" />
           </div>
-          <h1 className="mt-4 text-base font-semibold">Módulo exclusivo de Scrum</h1>
+          <h1 className="mt-4 text-base font-semibold">{t('sprints.scrumOnlyTitle')}</h1>
           <p className="mt-2 text-sm text-text-secondary">
-            El proyecto <strong>{selectedProject.name}</strong> usa metodología{' '}
-            <strong>{selectedProject.methodology}</strong>. Cambia a Scrum en Ajustes si deseas planificar sprints.
+            {t('sprints.scrumOnlyBody', { name: selectedProject.name, methodology: selectedProject.methodology })}
           </p>
           <div className="mt-5 flex justify-center gap-2">
             <Link
               to="/"
               className="rounded-md border border-border-subtle bg-surface px-3.5 py-2 text-sm font-medium text-text-primary hover:bg-app"
             >
-              Ir al inicio
+              {t('sprints.goHome')}
             </Link>
             <Link
               to="/settings"
               className="rounded-md bg-accent px-3.5 py-2 text-sm font-medium text-white hover:bg-accent-hover"
             >
-              Abrir Ajustes
+              {t('sprints.openSettings')}
             </Link>
           </div>
         </div>
@@ -523,10 +524,10 @@ export function SprintsPage() {
         <div>
           <div className="flex items-center gap-2">
             <IterationCcw className="h-5 w-5 text-accent" />
-            <h1 className="text-lg font-semibold tracking-tight">Sprints y Retrospectiva</h1>
+            <h1 className="text-lg font-semibold tracking-tight">{t('sprints.title')}</h1>
           </div>
           <p className="mt-1 text-xs text-text-secondary">
-            Planifica iteraciones, inicia sprints con validación automática y cierra con carry-over obligatorio.
+            {t('sprints.subtitle')}
           </p>
         </div>
 
@@ -537,7 +538,7 @@ export function SprintsPage() {
             className="inline-flex items-center gap-1.5 rounded-md bg-accent px-3.5 py-2 text-xs font-medium text-white transition-colors hover:bg-accent-hover cursor-pointer"
           >
             <Plus className="h-4 w-4" />
-            Nuevo sprint
+            {t('sprints.newSprint')}
           </button>
         )}
       </div>
@@ -558,7 +559,7 @@ export function SprintsPage() {
           <button
             type="button"
             onClick={() => setActionError(null)}
-            aria-label="Cerrar alerta"
+            aria-label={t('sprints.closeAlertAria')}
             className="text-red-700 hover:opacity-75 dark:text-red-300 cursor-pointer"
           >
             <X className="h-4 w-4" />
@@ -570,15 +571,15 @@ export function SprintsPage() {
       {loading ? (
         <div className="flex items-center justify-center rounded-lg border border-border-subtle bg-surface p-10 text-sm text-text-secondary">
           <Loader2 className="mr-2 h-4 w-4 animate-spin text-accent" />
-          Cargando sprints…
+          {t('sprints.loading')}
         </div>
       ) : orderedSprints.length === 0 ? (
         <div className="rounded-lg border border-border-subtle bg-surface p-10 text-center">
-          <p className="text-sm font-medium text-text-primary">Aún no hay sprints en este proyecto</p>
+          <p className="text-sm font-medium text-text-primary">{t('sprints.emptyTitle')}</p>
           <p className="mt-1 text-xs text-text-secondary">
             {canManage
-              ? 'Crea tu primer sprint para empezar a planificar tareas del backlog.'
-              : 'El Owner o Scrum Master aún no ha creado sprints.'}
+              ? t('sprints.emptyCanManage')
+              : t('sprints.emptyReadOnly')}
           </p>
         </div>
       ) : (
@@ -605,12 +606,12 @@ export function SprintsPage() {
                       <span
                         className={`rounded border px-2 py-0.5 text-[10px] font-medium ${SPRINT_BADGE_CLASSES[sprint.status]}`}
                       >
-                        {SPRINT_STATUS_LABELS[sprint.status]}
+                        {getSprintStatusLabel(sprint.status)}
                       </span>
                     </div>
                     <p className="text-xs text-text-secondary">
                       {formatDateOnly(sprint.startDate)} — {formatDateOnly(sprint.endDate)}
-                      {sprint.goal ? ` · ${sprint.goal}` : ' · Sin objetivo definido'}
+                      {sprint.goal ? ` · ${sprint.goal}` : ` · ${t('sprints.noGoal')}`}
                     </p>
                   </div>
 
@@ -620,25 +621,25 @@ export function SprintsPage() {
                         {donePts} / {totalPts} pts ({pct}%)
                       </div>
                       <div className="text-[11px] text-text-secondary">
-                        {sprintItems.length} tareas
+                        {t('sprints.taskCount', { count: sprintItems.length })}
                       </div>
                     </div>
 
                     <button
                       type="button"
                       onClick={() => void handleCopySprintSummary(sprint)}
-                      title="Copiar resumen Markdown para Daily/Stakeholders"
+                      title={t('sprints.copySummaryTooltip')}
                       className="inline-flex items-center gap-1 rounded-md border border-border-subtle bg-app px-2.5 py-1.5 text-xs font-medium text-text-secondary hover:border-accent hover:text-accent cursor-pointer"
                     >
                       <ClipboardCopy className="h-3.5 w-3.5" />
-                      Copiar resumen
+                      {t('sprints.copySummary')}
                     </button>
 
                     <button
                       type="button"
                       disabled={publishingSprintId === sprint.id}
                       onClick={() => void handlePublishSprintSummary(sprint)}
-                      title="Publicar acta en el canal de chat del proyecto"
+                      title={t('sprints.publishMinutesTooltip')}
                       className="inline-flex items-center gap-1 rounded-md border border-border-subtle bg-app px-2.5 py-1.5 text-xs font-medium text-text-secondary hover:border-accent hover:text-accent disabled:opacity-50 cursor-pointer"
                     >
                       {publishingSprintId === sprint.id ? (
@@ -646,7 +647,7 @@ export function SprintsPage() {
                       ) : (
                         <MessageCircle className="h-3.5 w-3.5" />
                       )}
-                      Publicar acta
+                      {t('sprints.publishMinutes')}
                     </button>
 
                     {canManage && sprint.status === 'PLANNED' && (
@@ -654,17 +655,17 @@ export function SprintsPage() {
                         <button
                           type="button"
                           onClick={() => openEditSprintModal(sprint)}
-                          title="Editar sprint"
+                          title={t('sprints.editSprintTooltip')}
                           className="inline-flex items-center gap-1 rounded-md border border-border-subtle bg-app px-2.5 py-1.5 text-xs font-medium text-text-secondary hover:border-accent hover:text-accent cursor-pointer"
                         >
                           <Pencil className="h-3.5 w-3.5" />
-                          Editar
+                          {t('common.edit')}
                         </button>
                         <button
                           type="button"
                           disabled={deletingId === sprint.id}
                           onClick={() => void handleDeleteSprint(sprint)}
-                          title="Eliminar sprint"
+                          title={t('sprints.deleteSprintTooltip')}
                           className="inline-flex items-center gap-1 rounded-md border border-border-subtle bg-app px-2.5 py-1.5 text-xs font-medium text-text-secondary hover:border-red-400 hover:text-red-600 disabled:opacity-50 cursor-pointer"
                         >
                           {deletingId === sprint.id ? (
@@ -672,7 +673,7 @@ export function SprintsPage() {
                           ) : (
                             <Trash2 className="h-3.5 w-3.5" />
                           )}
-                          Eliminar
+                          {t('common.delete')}
                         </button>
                         <button
                           type="button"
@@ -685,7 +686,7 @@ export function SprintsPage() {
                           ) : (
                             <Play className="h-3.5 w-3.5" />
                           )}
-                          Iniciar sprint
+                          {t('sprints.startSprint')}
                         </button>
                       </>
                     )}
@@ -697,7 +698,7 @@ export function SprintsPage() {
                         className="inline-flex items-center gap-1.5 rounded-md border border-border-subtle bg-app px-3 py-1.5 text-xs font-medium text-text-primary hover:border-accent hover:text-accent cursor-pointer"
                       >
                         <Square className="h-3.5 w-3.5" />
-                        Cerrar sprint
+                        {t('sprints.closeSprint')}
                       </button>
                     )}
                   </div>
@@ -744,7 +745,7 @@ export function SprintsPage() {
                         to={`/projects/${selectedProject.id}/board`}
                         className="flex items-center justify-center rounded-md border border-dashed border-border-subtle px-2.5 py-1.5 text-xs text-text-secondary hover:border-accent hover:text-accent"
                       >
-                        +{sprintItems.length - 6} tareas más en el tablero
+                        {t('sprints.moreTasksOnBoard', { count: sprintItems.length - 6 })}
                       </Link>
                     )}
                   </div>
@@ -760,20 +761,20 @@ export function SprintsPage() {
         <section className="space-y-3 border-t border-border-subtle pt-6">
           <div className="flex flex-wrap items-center justify-between gap-3">
             <div>
-              <h2 className="text-base font-semibold tracking-tight">Retrospectiva</h2>
+              <h2 className="text-base font-semibold tracking-tight">{t('sprints.retroTitle')}</h2>
               <p className="text-xs text-text-secondary">
-                Notas colaborativas organizadas en 3 columnas para mejorar en la siguiente iteración.
+                {t('sprints.retroSubtitle')}
               </p>
             </div>
             <select
               value={retroSprintId}
               onChange={(e) => setRetroSprintId(e.target.value)}
-              aria-label="Seleccionar sprint para retrospectiva"
+              aria-label={t('sprints.retroSelectAria')}
               className="rounded-md border border-border-subtle bg-surface px-3 py-1.5 text-xs text-text-primary outline-none focus:border-accent cursor-pointer"
             >
               {orderedSprints.map((s) => (
                 <option key={s.id} value={s.id}>
-                  {s.name} ({SPRINT_STATUS_LABELS[s.status]})
+                  {s.name} ({getSprintStatusLabel(s.status)})
                 </option>
               ))}
             </select>
@@ -782,7 +783,7 @@ export function SprintsPage() {
           {loadingRetro ? (
             <div className="flex items-center justify-center rounded-lg border border-border-subtle bg-surface p-8 text-xs text-text-secondary">
               <Loader2 className="mr-2 h-4 w-4 animate-spin text-accent" />
-              Cargando notas de retrospectiva…
+              {t('sprints.retroLoading')}
             </div>
           ) : (
             <div className="grid grid-cols-1 gap-4 md:grid-cols-3">
@@ -795,7 +796,7 @@ export function SprintsPage() {
                   >
                     <div className="flex items-center justify-between border-b border-border-subtle pb-2.5">
                       <h3 className={`text-xs font-semibold uppercase tracking-wide ${accent}`}>
-                        {RETRO_CATEGORY_LABELS[category]}
+                        {getRetroCategoryLabel(category)}
                       </h3>
                       <span className="rounded bg-app px-1.5 py-0.5 text-[11px] font-medium tabular-nums text-text-secondary">
                         {colNotes.length}
@@ -804,7 +805,7 @@ export function SprintsPage() {
 
                     <div className="mt-3 flex-1 space-y-2">
                       {colNotes.length === 0 ? (
-                        <p className="text-xs text-text-secondary">Sin notas aún.</p>
+                        <p className="text-xs text-text-secondary">{t('sprints.retroEmpty')}</p>
                       ) : (
                         colNotes.map((note) => (
                           <div
@@ -824,7 +825,7 @@ export function SprintsPage() {
                                     to={`/projects/${selectedProject.id}/board?item=${note.convertedItemId}`}
                                     className="ao-badge-success inline-flex items-center gap-1 rounded border px-1.5 py-0.5 text-[10px] font-medium"
                                   >
-                                    Convertida: {note.convertedItemKey ?? 'Ver'}
+                                    {t('sprints.retroConverted', { key: note.convertedItemKey ?? t('sprints.retroViewFallback') })}
                                   </Link>
                                 ) : canManage ? (
                                   <button
@@ -838,7 +839,7 @@ export function SprintsPage() {
                                     ) : (
                                       <ArrowRight className="h-2.5 w-2.5" />
                                     )}
-                                    Crear tarea
+                                    {t('sprints.retroCreateTask')}
                                   </button>
                                 ) : null)}
                             </div>
@@ -855,13 +856,13 @@ export function SprintsPage() {
                           onChange={(e) =>
                             setRetroDrafts((prev) => ({ ...prev, [category]: e.target.value }))
                           }
-                          placeholder="Añadir nota…"
+                          placeholder={t('sprints.retroAddPlaceholder')}
                           className="min-w-0 flex-1 rounded-md border border-border-subtle bg-app px-2.5 py-1.5 text-xs text-text-primary outline-none focus:border-accent"
                         />
                         <button
                           type="submit"
                           disabled={addingRetro === category || !retroDrafts[category].trim()}
-                          aria-label={`Añadir nota a ${RETRO_CATEGORY_LABELS[category]}`}
+                          aria-label={t('sprints.retroAddAria', { category: getRetroCategoryLabel(category) })}
                           className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-md bg-accent text-white hover:bg-accent-hover disabled:opacity-50 cursor-pointer"
                         >
                           {addingRetro === category ? (
@@ -885,7 +886,7 @@ export function SprintsPage() {
         <div
           role="dialog"
           aria-modal="true"
-          aria-label={editingSprint ? 'Editar sprint' : 'Crear sprint'}
+          aria-label={editingSprint ? t('sprints.modalEditAria') : t('sprints.modalCreateAria')}
           className="fixed inset-0 z-40 flex items-center justify-center bg-black/40 p-4"
           onClick={() => {
             setCreateOpen(false);
@@ -898,7 +899,7 @@ export function SprintsPage() {
           >
             <div className="flex items-center justify-between border-b border-border-subtle pb-3">
               <h2 className="text-base font-semibold">
-                {editingSprint ? `Editar ${editingSprint.name}` : 'Nuevo sprint'}
+                {editingSprint ? t('sprints.modalEditTitle', { name: editingSprint.name }) : t('sprints.newSprint')}
               </h2>
               <button
                 type="button"
@@ -906,7 +907,7 @@ export function SprintsPage() {
                   setCreateOpen(false);
                   setEditingSprint(null);
                 }}
-                aria-label="Cerrar modal"
+                aria-label={t('sprints.closeModalAria')}
                 className="text-text-secondary hover:text-text-primary cursor-pointer"
               >
                 <X className="h-4 w-4" />
@@ -916,7 +917,7 @@ export function SprintsPage() {
             <form onSubmit={handleSaveSprint} className="mt-4 space-y-3.5">
               <div>
                 <label htmlFor="sprint-name" className="block text-xs font-medium text-text-secondary">
-                  Nombre
+                  {t('sprints.fieldName')}
                 </label>
                 <input
                   id="sprint-name"
@@ -924,21 +925,21 @@ export function SprintsPage() {
                   required
                   value={name}
                   onChange={(e) => setName(e.target.value)}
-                  placeholder="ej. Sprint 3 — Calendario"
+                  placeholder={t('sprints.fieldNamePlaceholder')}
                   className="mt-1 w-full rounded-md border border-border-subtle bg-app px-3 py-2 text-sm text-text-primary outline-none focus:border-accent"
                 />
               </div>
 
               <div>
                 <label htmlFor="sprint-goal" className="block text-xs font-medium text-text-secondary">
-                  Objetivo del sprint
+                  {t('sprints.fieldGoal')}
                 </label>
                 <textarea
                   id="sprint-goal"
                   rows={2}
                   value={goal}
                   onChange={(e) => setGoal(e.target.value)}
-                  placeholder="¿Qué valor entregaremos al terminar?"
+                  placeholder={t('sprints.fieldGoalPlaceholder')}
                   className="mt-1 w-full rounded-md border border-border-subtle bg-app px-3 py-2 text-sm text-text-primary outline-none focus:border-accent"
                 />
               </div>
@@ -946,7 +947,7 @@ export function SprintsPage() {
               <div className="grid grid-cols-2 gap-3">
                 <div>
                   <label htmlFor="sprint-start" className="block text-xs font-medium text-text-secondary">
-                    Inicio
+                    {t('sprints.fieldStart')}
                   </label>
                   <input
                     id="sprint-start"
@@ -959,7 +960,7 @@ export function SprintsPage() {
                 </div>
                 <div>
                   <label htmlFor="sprint-end" className="block text-xs font-medium text-text-secondary">
-                    Fin
+                    {t('sprints.fieldEnd')}
                   </label>
                   <input
                     id="sprint-end"
@@ -981,7 +982,7 @@ export function SprintsPage() {
                   }}
                   className="rounded-md border border-border-subtle bg-surface px-3.5 py-2 text-xs font-medium text-text-secondary hover:text-text-primary cursor-pointer"
                 >
-                  Cancelar
+                  {t('common.cancel')}
                 </button>
                 <button
                   type="submit"
@@ -989,7 +990,7 @@ export function SprintsPage() {
                   className="inline-flex items-center gap-1.5 rounded-md bg-accent px-4 py-2 text-xs font-medium text-white hover:bg-accent-hover disabled:opacity-60 cursor-pointer"
                 >
                   {creating && <Loader2 className="h-3.5 w-3.5 animate-spin" />}
-                  {editingSprint ? 'Guardar cambios' : 'Crear sprint'}
+                  {editingSprint ? t('sprints.saveChanges') : t('sprints.createSprint')}
                 </button>
               </div>
             </form>
@@ -1002,7 +1003,7 @@ export function SprintsPage() {
         <div
           role="dialog"
           aria-modal="true"
-          aria-label="Cerrar sprint y definir carry-over"
+          aria-label={t('sprints.closeModalAriaLabel')}
           className="fixed inset-0 z-40 flex items-center justify-center bg-black/40 p-4"
           onClick={() => setClosingSprint(null)}
         >
@@ -1011,11 +1012,11 @@ export function SprintsPage() {
             onClick={(e) => e.stopPropagation()}
           >
             <div className="flex items-center justify-between border-b border-border-subtle pb-3">
-              <h2 className="text-base font-semibold">Cerrar {closingSprint.name}</h2>
+              <h2 className="text-base font-semibold">{t('sprints.closeModalTitle', { name: closingSprint.name })}</h2>
               <button
                 type="button"
                 onClick={() => setClosingSprint(null)}
-                aria-label="Cerrar modal"
+                aria-label={t('sprints.closeModalAria')}
                 className="text-text-secondary hover:text-text-primary cursor-pointer"
               >
                 <X className="h-4 w-4" />
@@ -1027,7 +1028,7 @@ export function SprintsPage() {
                 <div className="rounded-md border border-border-subtle bg-app p-3">
                   <div className="flex items-center gap-1.5 font-medium text-emerald-700 dark:text-emerald-400">
                     <CheckCircle2 className="h-3.5 w-3.5" />
-                    Completadas
+                    {t('sprints.completedLabel')}
                   </div>
                   <p className="mt-1 text-lg font-semibold tabular-nums text-text-primary">
                     {completedInClosing.length}
@@ -1035,7 +1036,7 @@ export function SprintsPage() {
                 </div>
                 <div className="rounded-md border border-border-subtle bg-app p-3">
                   <div className="font-medium text-amber-700 dark:text-amber-400">
-                    Pendientes (carry-over)
+                    {t('sprints.pendingCarryLabel')}
                   </div>
                   <p className="mt-1 text-lg font-semibold tabular-nums text-text-primary">
                     {pendingToCarry.length}
@@ -1054,7 +1055,7 @@ export function SprintsPage() {
                         {it.title}
                       </span>
                       <span className="shrink-0 ml-2 text-[10px] text-text-secondary">
-                        {STATUS_LABELS[it.status]}
+                        {getStatusLabel(it.status)}
                       </span>
                     </div>
                   ))}
@@ -1063,7 +1064,7 @@ export function SprintsPage() {
 
               <fieldset className="space-y-2">
                 <legend className="text-xs font-semibold text-text-primary">
-                  Destino obligatorio para las tareas pendientes
+                  {t('sprints.carryLegend')}
                 </legend>
 
                 <label className="flex cursor-pointer items-start gap-2.5 rounded-md border border-border-subtle bg-app/60 p-3 text-xs">
@@ -1075,9 +1076,9 @@ export function SprintsPage() {
                     className="mt-0.5 accent-accent"
                   />
                   <div>
-                    <p className="font-medium text-text-primary">Devolver al Backlog</p>
+                    <p className="font-medium text-text-primary">{t('sprints.carryBacklogTitle')}</p>
                     <p className="text-text-secondary">
-                      Las tareas no terminadas volverán al estado Backlog sin sprint asignado.
+                      {t('sprints.carryBacklogDesc')}
                     </p>
                   </div>
                 </label>
@@ -1093,11 +1094,11 @@ export function SprintsPage() {
                   />
                   <div className="min-w-0 flex-1">
                     <p className="font-medium text-text-primary">
-                      Mover al siguiente sprint planificado
+                      {t('sprints.carryNextTitle')}
                     </p>
                     {plannedSprints.length === 0 ? (
                       <p className="text-text-secondary">
-                        No hay sprints planificados disponibles.
+                        {t('sprints.carryNoPlanned')}
                       </p>
                     ) : (
                       <select
@@ -1124,11 +1125,11 @@ export function SprintsPage() {
                   onChange={(e) => setPublishSummaryOnClose(e.target.checked)}
                   className="h-3.5 w-3.5 accent-accent"
                 />
-                Publicar acta automáticamente en el chat de #{selectedProject.name}
+                {t('sprints.publishOnClose', { project: selectedProject.name })}
               </label>
 
               <p className="text-[11px] text-text-secondary">
-                Una vez cerrado, el sprint quedará como histórico inmutable.
+                {t('sprints.closeImmutableHint')}
               </p>
 
               <div className="flex justify-end gap-2 pt-1">
@@ -1137,7 +1138,7 @@ export function SprintsPage() {
                   onClick={() => setClosingSprint(null)}
                   className="rounded-md border border-border-subtle bg-surface px-3.5 py-2 text-xs font-medium text-text-secondary hover:text-text-primary cursor-pointer"
                 >
-                  Cancelar
+                  {t('common.cancel')}
                 </button>
                 <button
                   type="submit"
@@ -1145,7 +1146,7 @@ export function SprintsPage() {
                   className="inline-flex items-center gap-1.5 rounded-md bg-accent px-4 py-2 text-xs font-medium text-white hover:bg-accent-hover disabled:opacity-60 cursor-pointer"
                 >
                   {closingBusy && <Loader2 className="h-3.5 w-3.5 animate-spin" />}
-                  Confirmar cierre
+                  {t('sprints.confirmClose')}
                 </button>
               </div>
             </form>

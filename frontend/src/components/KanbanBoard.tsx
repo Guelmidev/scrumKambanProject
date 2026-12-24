@@ -1,12 +1,13 @@
 import { useState, type FormEvent } from 'react';
 import { Plus, X } from 'lucide-react';
 import { KanbanCard } from './KanbanCard';
+import { useI18n } from '../i18n/I18nContext';
 import {
   canManageItems,
   getBoardColumns,
   getColumnWipLimit,
+  getStatusLabel,
   isStoryPointsEnabled,
-  STATUS_LABELS,
 } from '../utils/methodology';
 import type { BacklogItem, ItemStatus, Project } from '../types/api';
 
@@ -31,6 +32,7 @@ export function KanbanBoard({
   onConfirmCommit,
   onDismissCommit,
 }: KanbanBoardProps) {
+  const { t } = useI18n();
   const columns = getBoardColumns(project.methodology, project.simpleUseInReview);
   const showStoryPoints = isStoryPointsEnabled(project.methodology);
   const canCreate = canManageItems(project.myRole);
@@ -101,7 +103,7 @@ export function KanbanBoard({
             <div className="mb-3 flex items-center justify-between gap-2 px-0.5">
               <div className="flex items-center gap-2 min-w-0">
                 <h2 className="truncate text-xs font-semibold uppercase tracking-wide text-text-primary">
-                  {STATUS_LABELS[status]}
+                  {getStatusLabel(status)}
                 </h2>
                 <span
                   className={`inline-flex items-center rounded border px-1.5 py-0.5 text-[11px] font-semibold tabular-nums ${
@@ -123,8 +125,8 @@ export function KanbanBoard({
                     setCreatingColumn(creatingColumn === status ? null : status);
                     setNewTitle('');
                   }}
-                  aria-label={`Crear tarea en ${STATUS_LABELS[status]}`}
-                  title="Creación rápida"
+                  aria-label={t('board.quickCreateAria', { status: getStatusLabel(status) })}
+                  title={t('board.quickCreateTooltip')}
                   className="inline-flex h-6 w-6 items-center justify-center rounded-md text-text-secondary transition-colors hover:bg-surface hover:text-accent cursor-pointer"
                 >
                   <Plus className="h-4 w-4" />
@@ -178,7 +180,7 @@ export function KanbanBoard({
             <div className="flex flex-1 flex-col gap-2.5">
               {columnItems.length === 0 ? (
                 <div className="flex flex-1 items-center justify-center rounded-md border border-dashed border-border-subtle py-8 text-xs text-text-secondary">
-                  Arrastra una tarea aquí
+                  {t('board.dragHere')}
                 </div>
               ) : (
                 columnItems.map((item) => (

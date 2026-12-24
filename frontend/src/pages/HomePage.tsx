@@ -10,6 +10,7 @@ import {
   Eye,
   FolderPlus,
   GitCommitHorizontal,
+  Inbox,
   IterationCcw,
   KanbanSquare,
   KeyRound,
@@ -27,14 +28,15 @@ import { calendarApi, itemApi, projectApi, sprintApi } from '../api/endpoints';
 import { useAuth } from '../context/AuthContext';
 import { useWorkspace } from '../context/WorkspaceContext';
 import { useToast } from '../components/ToastProvider';
+import { useI18n } from '../i18n/I18nContext';
 import { ActivityTimeline } from '../components/ActivityTimeline';
 import { DailyStandupModal } from '../components/DailyStandupModal';
 import {
   formatLocalTime,
+  getStatusLabel,
   getVisibleModules,
   isTodayLocal,
   METHODOLOGY_LABELS,
-  STATUS_LABELS,
   type AppModuleKey,
 } from '../utils/methodology';
 import type { ActivityLogEntry, BacklogItem, CalendarEntry, ItemStatus, Sprint } from '../types/api';
@@ -54,6 +56,7 @@ export function HomePage() {
   const { user } = useAuth();
   const { teams, loadingTeams, selectedTeam, selectedProject, openModal } = useWorkspace();
   const { showError, showSuccess } = useToast();
+  const { t } = useI18n();
   const [items, setItems] = useState<BacklogItem[]>([]);
   const [sprints, setSprints] = useState<Sprint[]>([]);
   const [todayEvents, setTodayEvents] = useState<CalendarEntry[]>([]);
@@ -111,13 +114,13 @@ export function HomePage() {
         version: item.version,
       });
       setItems((prev) => prev.map((it) => (it.id === updated.id ? updated : it)));
-      showSuccess(`${updated.itemKey} movida a ${STATUS_LABELS[targetStatus]}.`);
+      showSuccess(t('home.transitionSuccess', { key: updated.itemKey, status: getStatusLabel(targetStatus) }));
       projectApi
         .listActivity(selectedProject.id, 10)
         .then((act) => setActivity(act))
         .catch(() => {});
     } catch (err) {
-      showError(err, 'No se pudo actualizar el estado de la tarea.');
+      showError(err, t('home.transitionError'));
     } finally {
       setBusyItemId(null);
     }
@@ -259,7 +262,7 @@ export function HomePage() {
 
   const getModuleBadge = (key: AppModuleKey): { text: string; tone: 'accent' | 'neutral' } | null => {
     if (key === 'board') {
-      if (pendingReviews.length > 0) return { text: `${pendingReviews.length} en revisión`, tone: 'accent' };
+      if (pendingReviews.length > 0) return { text: t('home.badgeInReview', { count: pendingReviews.length }), tone: 'accent' };
       if (activeBoardCount > 0) return { text: `${activeBoardCount} activas`, tone: 'neutral' };
       return null;
     }
@@ -273,7 +276,7 @@ export function HomePage() {
       }
       return null;
     }
-    if (key === 'backlog' && backlogCount > 0) return { text: `${backlogCount} en backlog`, tone: 'neutral' };
+    if (key === 'backlog' && backlogCount > 0) return { text: t('home.badgeInBacklog', { count: backlogCount }), tone: 'neutral' };
     if (key === 'sprints') {
       if (activeSprint) {
         return {
@@ -300,7 +303,7 @@ export function HomePage() {
           <h1 className="mt-1 text-2xl font-semibold tracking-tight">{selectedProject.name}</h1>
         </div>
         <span className="rounded-md border border-border-subtle bg-surface px-2.5 py-1 text-xs font-medium text-text-secondary">
-          Metodología: <strong className="text-text-primary">{METHODOLOGY_LABELS[selectedProject.methodology]}</strong>
+          {t('home.methodology')}: <strong className="text-text-primary">{METHODOLOGY_LABELS[selectedProject.methodology]}</strong>
         </span>
       </div>
 
@@ -309,7 +312,7 @@ export function HomePage() {
         <div className="flex items-center justify-between gap-2 flex-wrap">
           <div className="flex items-center gap-2.5 flex-wrap">
             <h2 id="mi-hoy-heading" className="text-sm font-semibold tracking-tight text-text-primary">
-              Mi Hoy
+              {t('home.todayTitle')}
             </h2>
             {blockedItems.length > 0 && (
               <Link
@@ -317,7 +320,7 @@ export function HomePage() {
                 className="ao-badge-danger inline-flex items-center gap-1 rounded border px-2 py-0.5 text-[11px] font-medium tabular-nums"
               >
                 <AlertOctagon className="h-3 w-3" />
-                {blockedItems.length} bloqueada{blockedItems.length === 1 ? '' : 's'}
+                {t(blockedItems.length === 1 ? 'home.blocked' : 'home.blockedPlural', { count: blockedItems.length })}
               </Link>
             )}
             {suggestedCommitItems.length > 0 && (
@@ -326,7 +329,7 @@ export function HomePage() {
                 className="ao-badge-warn inline-flex items-center gap-1 rounded border px-2 py-0.5 text-[11px] font-medium tabular-nums"
               >
                 <GitCommitHorizontal className="h-3 w-3" />
-                {suggestedCommitItems.length} commit{suggestedCommitItems.length === 1 ? '' : 's'} por confirmar
+                {t(suggestedCommitItems.length === 1 ? 'home.commitsToConfirm' : 'home.commitsToConfirmPlural', { count: suggestedCommitItems.length })}
               </Link>
             )}
           </div>
@@ -334,16 +337,23 @@ export function HomePage() {
             {loadingItems && (
               <span className="inline-flex items-center gap-1.5 text-xs text-text-secondary">
                 <Loader2 className="h-3 w-3 animate-spin" />
-                Actualizando…
+                {t('home.updating')}
               </span>
             )}
+            <Link
+              to="/my-work"
+              className="inline-flex items-center gap-1.5 rounded-md border border-border-subtle bg-surface px-2.5 py-1.5 text-xs font-medium text-text-primary transition-colors hover:border-accent hover:text-accent"
+            >
+              <Inbox className="h-3.5 w-3.5 text-accent" />
+              {t('nav.myWork')}
+            </Link>
             <button
               type="button"
               onClick={() => setDailyModalOpen(true)}
               className="inline-flex items-center gap-1.5 rounded-md border border-border-subtle bg-surface px-2.5 py-1.5 text-xs font-medium text-text-primary transition-colors hover:border-accent hover:text-accent cursor-pointer"
             >
               <Sparkles className="h-3.5 w-3.5 text-accent" />
-              Generar Daily
+              {t('home.generateDaily')}
             </button>
           </div>
         </div>
@@ -354,7 +364,7 @@ export function HomePage() {
             <div className="flex items-center justify-between">
               <div className="flex items-center gap-2 text-xs font-medium text-text-secondary">
                 <PlayCircle className="h-4 w-4 text-accent" />
-                Mis tareas en progreso
+                {t('home.myInProgress')}
               </div>
               <span className="rounded bg-app px-1.5 py-0.5 text-xs font-semibold tabular-nums text-text-primary">
                 {myInProgress.length}
@@ -362,7 +372,7 @@ export function HomePage() {
             </div>
             <div className="mt-3 space-y-1.5">
               {myInProgress.length === 0 ? (
-                <p className="text-xs text-text-secondary">No tienes tareas en progreso.</p>
+                <p className="text-xs text-text-secondary">{t('home.noInProgress')}</p>
               ) : (
                 myInProgress.slice(0, 3).map((item) => {
                   const useReview =
@@ -387,7 +397,7 @@ export function HomePage() {
                           type="button"
                           disabled={busyItemId === item.id}
                           onClick={() => void handleQuickTransition(item, quickTarget)}
-                          title={useReview ? 'Enviar a revisión' : 'Marcar hecha'}
+                          title={useReview ? t('home.sendToReview') : t('home.markDone')}
                           className="inline-flex shrink-0 items-center gap-1 rounded border border-border-subtle bg-surface px-1.5 py-0.5 text-[10px] font-medium text-text-secondary hover:border-accent hover:text-accent disabled:opacity-50 cursor-pointer"
                         >
                           {busyItemId === item.id ? (
@@ -406,7 +416,7 @@ export function HomePage() {
               )}
               {myInProgress.length > 3 && (
                 <Link to={`/projects/${selectedProject.id}/board`} className="mt-1 inline-block px-2 text-[11px] font-medium text-accent hover:underline">
-                  Ver todas ({myInProgress.length}) →
+                  {t('home.viewAll', { count: myInProgress.length })}
                 </Link>
               )}
             </div>
@@ -417,7 +427,7 @@ export function HomePage() {
             <div className="flex items-center justify-between">
               <div className="flex items-center gap-2 text-xs font-medium text-text-secondary">
                 <Clock className="h-4 w-4 text-amber-600 dark:text-amber-400" />
-                Vencimientos de hoy
+                {t('home.dueToday')}
               </div>
               <span className="rounded bg-app px-1.5 py-0.5 text-xs font-semibold tabular-nums text-text-primary">
                 {dueToday.length}
@@ -425,7 +435,7 @@ export function HomePage() {
             </div>
             <div className="mt-3 space-y-1.5">
               {dueToday.length === 0 ? (
-                <p className="text-xs text-text-secondary">Sin vencimientos para hoy.</p>
+                <p className="text-xs text-text-secondary">{t('home.noDueToday')}</p>
               ) : (
                 dueToday.slice(0, 3).map((item) => (
                   <Link
@@ -448,7 +458,7 @@ export function HomePage() {
             <div className="flex items-center justify-between">
               <div className="flex items-center gap-2 text-xs font-medium text-text-secondary">
                 <Eye className="h-4 w-4 text-sky-600 dark:text-sky-400" />
-                Revisiones pendientes
+                {t('home.pendingReviews')}
               </div>
               <span className="rounded bg-app px-1.5 py-0.5 text-xs font-semibold tabular-nums text-text-primary">
                 {pendingReviews.length}
@@ -456,7 +466,7 @@ export function HomePage() {
             </div>
             <div className="mt-3 space-y-1.5">
               {pendingReviews.length === 0 ? (
-                <p className="text-xs text-text-secondary">No hay tareas en revisión.</p>
+                <p className="text-xs text-text-secondary">{t('home.noPendingReviews')}</p>
               ) : (
                 pendingReviews.slice(0, 3).map((item) => {
                   const isManager =
@@ -486,7 +496,7 @@ export function HomePage() {
                         type="button"
                         disabled={busyItemId === item.id}
                         onClick={() => void handleQuickTransition(item, 'DONE')}
-                        title="Aprobar y marcar hecha"
+                        title={t('home.approveTitle')}
                         className="inline-flex shrink-0 items-center gap-1 rounded border border-accent/40 bg-accent/10 px-1.5 py-0.5 text-[10px] font-medium text-accent hover:bg-accent/20 disabled:opacity-50 cursor-pointer"
                       >
                         {busyItemId === item.id ? (
@@ -494,7 +504,7 @@ export function HomePage() {
                         ) : (
                           <Check className="h-2.5 w-2.5" />
                         )}
-                        Aprobar
+                        {t('home.approve')}
                       </button>
                     )}
                   </div>
@@ -503,7 +513,7 @@ export function HomePage() {
               )}
               {pendingReviews.length > 3 && (
                 <Link to={`/projects/${selectedProject.id}/board`} className="mt-1 inline-block px-2 text-[11px] font-medium text-accent hover:underline">
-                  Ver todas ({pendingReviews.length}) →
+                  {t('home.viewAll', { count: pendingReviews.length })}
                 </Link>
               )}
             </div>
@@ -514,7 +524,7 @@ export function HomePage() {
       {/* Cuadrícula App Switcher */}
       <section aria-labelledby="apps-heading" className="space-y-3">
         <h2 id="apps-heading" className="text-sm font-semibold tracking-tight text-text-primary">
-          Módulos
+          {t('home.modulesTitle')}
         </h2>
 
         <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-4">
@@ -560,13 +570,13 @@ export function HomePage() {
         <div className="flex items-center gap-2">
           <Activity className="h-4 w-4 text-accent" />
           <h2 id="actividad-heading" className="text-sm font-semibold tracking-tight text-text-primary">
-            Actividad reciente
+            {t('home.recentActivity')}
           </h2>
         </div>
         <ActivityTimeline
           entries={activity}
           loading={loadingItems}
-          emptyText="Aún no hay movimientos registrados en este proyecto."
+          emptyText={t('home.noActivity')}
         />
       </section>
 

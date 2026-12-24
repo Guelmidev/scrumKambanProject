@@ -10,6 +10,7 @@ import type {
   SprintStatus,
   TeamRole,
 } from '../types/api';
+import { getIntlLocale, translate } from '../i18n/I18nContext';
 
 export const FIBONACCI_POINTS = [1, 2, 3, 5, 8, 13] as const;
 
@@ -73,6 +74,38 @@ export const RECURRENCE_LABELS: Record<RecurrenceRule, string> = {
   WEEKDAYS: 'Lunes a viernes',
   WEEKLY: 'Semanal',
 };
+
+export function getStatusLabel(status: ItemStatus): string {
+  return translate(`status.${status}`);
+}
+
+export function getTypeLabel(type: ItemType): string {
+  return translate(`type.${type}`);
+}
+
+export function getPriorityLabel(priority: Priority): string {
+  return translate(`priority.${priority}`);
+}
+
+export function getRoleLabel(role: TeamRole): string {
+  return translate(`role.${role}`);
+}
+
+export function getSprintStatusLabel(status: SprintStatus): string {
+  return translate(`sprintStatus.${status}`);
+}
+
+export function getRetroCategoryLabel(category: RetroCategory): string {
+  return translate(`retro.${category}`);
+}
+
+export function getEventTypeLabel(type: CalendarEventType): string {
+  return translate(`eventType.${type}`);
+}
+
+export function getRecurrenceLabel(rule: RecurrenceRule): string {
+  return translate(`recurrence.${rule}`);
+}
 
 export function getBoardColumns(
   methodology: Methodology,
@@ -193,7 +226,11 @@ export function getVisibleModules(methodology: Methodology): AppModuleDef[] {
       return false;
     }
     return true;
-  });
+  }).map((mod) => ({
+    ...mod,
+    label: translate(`module.${mod.key}`),
+    description: translate(`module.${mod.key}Desc`),
+  }));
 }
 
 export function getInitials(name: string | null | undefined): string {
@@ -208,7 +245,7 @@ export function formatLocalDateTime(iso: string | null | undefined): string {
   if (!iso) return '';
   const date = new Date(iso);
   if (Number.isNaN(date.getTime())) return '';
-  return new Intl.DateTimeFormat('es-ES', {
+  return new Intl.DateTimeFormat(getIntlLocale(), {
     day: '2-digit',
     month: 'short',
     year: 'numeric',
@@ -241,7 +278,7 @@ export function formatLocalTime(iso: string | null | undefined): string {
   if (!iso) return '';
   const date = new Date(iso);
   if (Number.isNaN(date.getTime())) return '';
-  return new Intl.DateTimeFormat('es-ES', {
+  return new Intl.DateTimeFormat(getIntlLocale(), {
     hour: '2-digit',
     minute: '2-digit',
   }).format(date);
@@ -251,7 +288,7 @@ export function formatLocalDate(iso: string | null | undefined): string {
   if (!iso) return '';
   const date = new Date(iso);
   if (Number.isNaN(date.getTime())) return '';
-  return new Intl.DateTimeFormat('es-ES', {
+  return new Intl.DateTimeFormat(getIntlLocale(), {
     day: '2-digit',
     month: 'short',
     year: 'numeric',
@@ -263,7 +300,7 @@ export function formatDateOnly(ymd: string | null | undefined): string {
   const [y, m, d] = ymd.split('-').map(Number);
   if (!y || !m || !d) return ymd;
   const date = new Date(y, m - 1, d);
-  return new Intl.DateTimeFormat('es-ES', {
+  return new Intl.DateTimeFormat(getIntlLocale(), {
     day: '2-digit',
     month: 'short',
     year: 'numeric',

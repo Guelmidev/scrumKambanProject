@@ -27,6 +27,8 @@ import { itemApi, metricsApi, sprintApi } from '../api/endpoints';
 import { useWorkspace } from '../context/WorkspaceContext';
 import { useTheme } from '../hooks/useTheme';
 import { useToast } from '../components/ToastProvider';
+import { useI18n } from '../i18n/I18nContext';
+import { ProjectHealthBanner } from '../components/ProjectHealthBanner';
 import {
   METHODOLOGY_LABELS,
   SPRINT_STATUS_LABELS,
@@ -44,6 +46,7 @@ export function MetricsPage() {
   const { selectedTeam, selectedProject, loadingProject, openModal } = useWorkspace();
   const { isDark } = useTheme();
   const { showError, showSuccess } = useToast();
+  const { t } = useI18n();
   const exportRef = useRef<HTMLDivElement>(null);
   const [exportingPng, setExportingPng] = useState(false);
 
@@ -292,17 +295,17 @@ export function MetricsPage() {
         <div>
           <div className="flex items-center gap-2">
             <BarChart3 className="h-5 w-5 text-accent" />
-            <h1 className="text-lg font-semibold tracking-tight">Métricas</h1>
+            <h1 className="text-lg font-semibold tracking-tight">{t('metrics.title')}</h1>
             <span className="rounded border border-border-subtle bg-surface px-2 py-0.5 text-[11px] font-medium text-text-secondary">
               {METHODOLOGY_LABELS[selectedProject.methodology]}
             </span>
           </div>
           <p className="mt-1 text-xs text-text-secondary">
             {selectedProject.methodology === 'SCRUM'
-              ? 'Burndown, velocidad media e indicador de Scope Creep.'
+              ? t('metrics.subtitleScrum')
               : selectedProject.methodology === 'KANBAN'
-              ? 'Indicadores de flujo: Lead Time, Cycle Time y Throughput semanal.'
-              : 'Resumen sencillo de progreso y tareas completadas.'}
+              ? t('metrics.subtitleKanban')
+              : t('metrics.subtitleSimple')}
           </p>
         </div>
 
@@ -311,7 +314,7 @@ export function MetricsPage() {
             <select
               value={selectedSprintId}
               onChange={(e) => setSelectedSprintId(e.target.value)}
-              aria-label="Seleccionar sprint"
+              aria-label={t('metrics.selectSprint')}
               className="rounded-md border border-border-subtle bg-surface px-3 py-2 text-xs text-text-primary outline-none focus:border-accent cursor-pointer"
             >
               {sprints.map((s) => (
@@ -327,7 +330,7 @@ export function MetricsPage() {
             className="inline-flex items-center gap-1.5 rounded-md border border-border-subtle bg-surface px-3 py-2 text-xs font-medium text-text-primary hover:border-accent cursor-pointer"
           >
             <ClipboardCopy className="h-3.5 w-3.5" />
-            Copiar resumen
+            {t('metrics.copySummary')}
           </button>
           <button
             type="button"
@@ -336,7 +339,7 @@ export function MetricsPage() {
             className="inline-flex items-center gap-1.5 rounded-md border border-border-subtle bg-surface px-3 py-2 text-xs font-medium text-text-primary hover:border-accent disabled:opacity-50 cursor-pointer"
           >
             {exportingPng ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Download className="h-3.5 w-3.5" />}
-            Exportar PNG
+            {t('metrics.exportPng')}
           </button>
           <button
             type="button"
@@ -344,12 +347,13 @@ export function MetricsPage() {
             className="inline-flex items-center gap-1.5 rounded-md border border-border-subtle bg-surface px-3 py-2 text-xs font-medium text-text-primary hover:border-accent cursor-pointer"
           >
             <Printer className="h-3.5 w-3.5" />
-            PDF / Imprimir
+            {t('metrics.printPdf')}
           </button>
         </div>
       </div>
 
       <div ref={exportRef} className="space-y-6">
+        <ProjectHealthBanner projectId={selectedProject.id} />
       {loading ? (
         <div className="space-y-4 animate-pulse">
           <div className="grid grid-cols-1 gap-4 sm:grid-cols-3 lg:grid-cols-4">
@@ -362,15 +366,15 @@ export function MetricsPage() {
       ) : selectedProject.methodology === 'SCRUM' ? (
         sprints.length === 0 ? (
           <div className="rounded-lg border border-border-subtle bg-surface p-10 text-center">
-            <p className="text-sm font-medium text-text-primary">No hay sprints todavía</p>
+            <p className="text-sm font-medium text-text-primary">{t('metrics.noSprintsTitle')}</p>
             <p className="mt-1 text-xs text-text-secondary">
-              Crea e inicia un sprint para visualizar el Burndown y la velocidad.
+              {t('metrics.noSprintsSubtitle')}
             </p>
             <Link
               to={`/projects/${selectedProject.id}/sprints`}
               className="mt-4 inline-block rounded-md bg-accent px-3.5 py-2 text-xs font-medium text-white hover:bg-accent-hover"
             >
-              Ir a Sprints
+              {t('metrics.goToSprints')}
             </Link>
           </div>
         ) : (

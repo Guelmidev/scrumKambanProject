@@ -22,7 +22,10 @@ public final class MentionParser {
         Set<String> tokens = new HashSet<>();
         Matcher matcher = MENTION_PATTERN.matcher(content);
         while (matcher.find()) {
-            tokens.add(normalize(matcher.group(1)));
+            String token = matcher.group(1).replaceAll("\\.+$", "");
+            if (token.length() >= 2) {
+                tokens.add(normalize(token));
+            }
         }
         if (tokens.isEmpty()) {
             return List.of();

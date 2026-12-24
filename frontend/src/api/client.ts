@@ -1,4 +1,5 @@
 import type { ApiErrorPayload } from '../types/api';
+import { getActiveLocale, translate } from '../i18n/I18nContext';
 
 export class ApiError extends Error {
   readonly status: number;
@@ -44,8 +45,8 @@ export function parseApiError(status: number, body: unknown): ApiError {
     return new ApiError(
       401,
       'UNAUTHORIZED',
-      'Tu sesión ha expirado o no has iniciado sesión.',
-      'Inicia sesión de nuevo para continuar.'
+      translate('error.unauthorized'),
+      translate('error.unauthorizedHint')
     );
   }
 
@@ -54,23 +55,23 @@ export function parseApiError(status: number, body: unknown): ApiError {
       return new ApiError(
         403,
         'CORS_REJECTED',
-        'El servidor rechazó la solicitud por origen no permitido (CORS).',
-        'Accede usando la URL configurada o añade este origen a la configuración CORS del backend.'
+        translate('error.cors'),
+        translate('error.corsHint')
       );
     }
     return new ApiError(
       403,
       'FORBIDDEN',
-      'No tienes permisos para realizar esta acción.',
-      'Consulta con el Owner o Scrum Master de tu equipo.'
+      translate('error.forbidden'),
+      translate('error.forbiddenHint')
     );
   }
 
   return new ApiError(
     status,
     `HTTP_${status}`,
-    `Error en la solicitud (código ${status}).`,
-    'Inténtalo de nuevo en unos momentos.'
+    translate('error.http', { status }),
+    translate('error.httpHint')
   );
 }
 
@@ -92,6 +93,9 @@ export async function apiRequest<T>(path: string, options: ApiRequestOptions = {
   const { skipAuthRedirect = false, headers: customHeaders, body, ...rest } = options;
 
   const headers = new Headers(customHeaders);
+  if (!headers.has('Accept-Language')) {
+    headers.set('Accept-Language', getActiveLocale());
+  }
   if (body !== undefined && body !== null && !(body instanceof FormData) && !headers.has('Content-Type')) {
     headers.set('Content-Type', 'application/json');
   }
@@ -108,8 +112,8 @@ export async function apiRequest<T>(path: string, options: ApiRequestOptions = {
     throw new ApiError(
       0,
       'NETWORK_ERROR',
-      'No se pudo conectar con el servidor.',
-      'Comprueba que el backend esté en ejecución e inténtalo de nuevo.'
+      translate('error.network'),
+      translate('error.networkHint')
     );
   }
 

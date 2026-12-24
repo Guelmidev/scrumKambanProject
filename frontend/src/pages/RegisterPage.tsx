@@ -5,10 +5,13 @@ import { ApiError } from '../api/client';
 import { authApi } from '../api/endpoints';
 import { useAuth } from '../context/AuthContext';
 import { useTheme } from '../hooks/useTheme';
+import { useI18n } from '../i18n/I18nContext';
+import { LanguageSelector } from '../components/LanguageSelector';
 
 export function RegisterPage() {
   const { user, register } = useAuth();
   const { isDark, toggleTheme } = useTheme();
+  const { t } = useI18n();
   const navigate = useNavigate();
 
   const [name, setName] = useState('');
@@ -36,7 +39,7 @@ export function RegisterPage() {
       if (err instanceof ApiError) {
         setError({ message: err.message, actionHint: err.actionHint });
       } else {
-        setError({ message: 'No se pudo completar el registro. Inténtalo de nuevo.' });
+        setError({ message: t('auth.registerFailed') });
       }
     } finally {
       setSubmitting(false);
@@ -52,21 +55,24 @@ export function RegisterPage() {
           </div>
           <span className="text-sm font-semibold tracking-tight">Agile Organizer</span>
         </div>
-        <button
-          type="button"
-          onClick={() => toggleTheme(false)}
-          aria-label={isDark ? 'Cambiar a tema claro' : 'Cambiar a tema oscuro'}
-          className="inline-flex h-8 w-8 items-center justify-center rounded-md border border-border-subtle bg-surface text-text-secondary transition-colors hover:text-text-primary cursor-pointer"
-        >
-          {isDark ? <Sun className="h-4 w-4" /> : <Moon className="h-4 w-4" />}
-        </button>
+        <div className="flex items-center gap-2">
+          <LanguageSelector />
+          <button
+            type="button"
+            onClick={() => toggleTheme(false)}
+            aria-label={isDark ? t('theme.toLight') : t('theme.toDark')}
+            className="inline-flex h-8 w-8 items-center justify-center rounded-md border border-border-subtle bg-surface text-text-secondary transition-colors hover:text-text-primary cursor-pointer"
+          >
+            {isDark ? <Sun className="h-4 w-4" /> : <Moon className="h-4 w-4" />}
+          </button>
+        </div>
       </header>
 
       <main className="flex-1 flex items-center justify-center p-6">
         <div className="w-full max-w-md rounded-lg border border-border-subtle bg-surface p-6">
-          <h1 className="text-xl font-semibold tracking-tight">Crear cuenta</h1>
+          <h1 className="text-xl font-semibold tracking-tight">{t('auth.registerTitle')}</h1>
           <p className="mt-1 text-sm text-text-secondary">
-            Empieza a organizar tus proyectos con Scrum, Kanban o flujo simple.
+            {t('auth.registerSubtitle')}
           </p>
 
           {error && (
@@ -87,7 +93,7 @@ export function RegisterPage() {
           <form onSubmit={handleSubmit} className="mt-5 space-y-4">
             <div>
               <label htmlFor="register-name" className="block text-xs font-medium text-text-secondary">
-                Nombre completo
+                {t('auth.fullName')}
               </label>
               <input
                 id="register-name"
@@ -96,7 +102,7 @@ export function RegisterPage() {
                 autoComplete="name"
                 value={name}
                 onChange={(e) => setName(e.target.value)}
-                placeholder="Ana García"
+                placeholder={t('auth.fullNamePlaceholder')}
                 className="mt-1.5 w-full rounded-md border border-border-subtle bg-app px-3 py-2 text-sm text-text-primary outline-none transition-colors focus:border-accent"
               />
             </div>
@@ -106,7 +112,7 @@ export function RegisterPage() {
                 htmlFor="register-email"
                 className="block text-xs font-medium text-text-secondary"
               >
-                Correo electrónico
+                {t('auth.email')}
               </label>
               <input
                 id="register-email"
@@ -115,7 +121,7 @@ export function RegisterPage() {
                 autoComplete="email"
                 value={email}
                 onChange={(e) => setEmail(e.target.value)}
-                placeholder="ana@equipo.com"
+                placeholder={t('auth.emailPlaceholder')}
                 className="mt-1.5 w-full rounded-md border border-border-subtle bg-app px-3 py-2 text-sm text-text-primary outline-none transition-colors focus:border-accent"
               />
             </div>
@@ -125,7 +131,7 @@ export function RegisterPage() {
                 htmlFor="register-password"
                 className="block text-xs font-medium text-text-secondary"
               >
-                Contraseña
+                {t('auth.password')}
               </label>
               <input
                 id="register-password"
@@ -135,7 +141,7 @@ export function RegisterPage() {
                 autoComplete="new-password"
                 value={password}
                 onChange={(e) => setPassword(e.target.value)}
-                placeholder="Mínimo 6 caracteres"
+                placeholder={t('auth.passwordHint')}
                 className="mt-1.5 w-full rounded-md border border-border-subtle bg-app px-3 py-2 text-sm text-text-primary outline-none transition-colors focus:border-accent"
               />
             </div>
@@ -146,13 +152,13 @@ export function RegisterPage() {
               className="w-full inline-flex items-center justify-center gap-2 rounded-md bg-accent px-4 py-2 text-sm font-medium text-white transition-colors hover:bg-accent-hover disabled:opacity-60 cursor-pointer"
             >
               {submitting && <Loader2 className="h-4 w-4 animate-spin" />}
-              Registrarme
+              {t('auth.registerBtn')}
             </button>
           </form>
 
           <div className="my-5 flex items-center gap-3 text-xs text-text-secondary">
             <span className="h-px flex-1 bg-border-subtle" />
-            <span>o</span>
+            <span>{t('auth.or')}</span>
             <span className="h-px flex-1 bg-border-subtle" />
           </div>
 
@@ -178,13 +184,13 @@ export function RegisterPage() {
                 d="M12 6.04c1.5 0 2.85.52 3.91 1.53l2.93-2.93C17.06 2.99 14.75 2 12 2a10 10 0 0 0-9.12 5.61l3.41 2.64c.8-2.41 3.05-4.21 5.71-4.21Z"
               />
             </svg>
-            Continuar con Google
+            {t('auth.continueGoogle')}
           </a>
 
           <p className="mt-5 text-center text-sm text-text-secondary">
-            ¿Ya tienes cuenta?{' '}
+            {t('auth.hasAccount')}{' '}
             <Link to="/login" className="font-medium text-accent hover:underline">
-              Iniciar sesión
+              {t('auth.signIn')}
             </Link>
           </p>
         </div>

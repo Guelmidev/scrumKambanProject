@@ -12,17 +12,18 @@ import {
 import { itemApi, sprintApi } from '../api/endpoints';
 import { useWorkspace } from '../context/WorkspaceContext';
 import { useToast } from '../components/ToastProvider';
+import { useI18n } from '../i18n/I18nContext';
 import { Avatar } from '../components/Avatar';
 import { TaskDetailDrawer } from '../components/TaskDetailDrawer';
 import {
   canManageItems,
   FIBONACCI_POINTS,
+  getPriorityLabel,
+  getSprintStatusLabel,
+  getStatusLabel,
+  getTypeLabel,
   isStoryPointsEnabled,
   METHODOLOGY_LABELS,
-  PRIORITY_LABELS,
-  SPRINT_STATUS_LABELS,
-  STATUS_LABELS,
-  TYPE_LABELS,
 } from '../utils/methodology';
 import type {
   BacklogItem,
@@ -41,6 +42,7 @@ const TYPE_BADGE_CLASSES: Record<ItemType, string> = {
 export function BacklogPage() {
   const { teams, selectedTeam, selectedProject, loadingProject, searchQuery, openModal } = useWorkspace();
   const { showError, showSuccess, showUndo } = useToast();
+  const { t } = useI18n();
 
   const [items, setItems] = useState<BacklogItem[]>([]);
   const [sprints, setSprints] = useState<Sprint[]>([]);
@@ -81,13 +83,13 @@ export function BacklogPage() {
       setSprints(sprintsData);
     } catch (err) {
       if (reqId !== loadReqIdRef.current) return;
-      showError(err, 'No se pudo cargar el backlog.');
+      showError(err, t('backlog.loadError'));
     } finally {
       if (reqId === loadReqIdRef.current) {
         setLoading(false);
       }
     }
-  }, [selectedProject?.id, isScrum, showError]);
+  }, [selectedProject?.id, isScrum, showError, t]);
 
   useEffect(() => {
     setNewSprintId('');
@@ -185,9 +187,9 @@ export function BacklogPage() {
       setItems((prev) => [...prev, created]);
       setNewTitle('');
       setShowQuickCreate(false);
-      showSuccess(`Tarea ${created.itemKey} añadida al backlog.`);
+      showSuccess(t('backlog.createdToast', { key: created.itemKey }));
     } catch (err) {
-      showError(err, 'No se pudo crear la tarea.');
+      showError(err, t('backlog.createError'));
     } finally {
       setCreating(false);
     }
@@ -204,7 +206,7 @@ export function BacklogPage() {
         });
         setItems((prev) => prev.map((it) => (it.id === updated.id ? updated : it)));
       } catch (err) {
-        showError(err, 'No se pudo limpiar la estimación.');
+        showError(err, t('backlog.clearPointsError'));
       }
       return;
     }
@@ -216,7 +218,7 @@ export function BacklogPage() {
       });
       setItems((prev) => prev.map((it) => (it.id === updated.id ? updated : it)));
     } catch (err) {
-      showError(err, 'No se pudo actualizar la estimación.');
+      showError(err, t('backlog.updatePointsError'));
     }
   };
 
@@ -229,12 +231,12 @@ export function BacklogPage() {
       setItems((prev) => prev.map((it) => (it.id === updated.id ? updated : it)));
       if (nextSprintId) {
         const sprintName = sprintById.get(nextSprintId)?.name ?? 'sprint';
-        showSuccess(`${updated.itemKey} asignada a ${sprintName}.`);
+        showSuccess(t('backlog.sprintAssigned', { key: updated.itemKey, sprint: sprintName }));
       } else {
-        showSuccess(`${updated.itemKey} devuelta al backlog.`);
+        showSuccess(t('backlog.sprintCleared', { key: updated.itemKey }));
       }
     } catch (err) {
-      showError(err, 'No se pudo actualizar el sprint.');
+      showError(err, t('backlog.sprintError'));
     }
   };
 
@@ -247,11 +249,11 @@ export function BacklogPage() {
       setItems((prev) => prev.map((it) => (it.id === updated.id ? updated : it)));
       showSuccess(
         nextAssigneeId
-          ? `${updated.itemKey} asignada a ${updated.assigneeName ?? 'miembro'}.`
-          : `${updated.itemKey} sin asignar.`
+          ? t('backlog.memberAssigned', { key: updated.itemKey, member: updated.assigneeName ?? t('backlog.memberFallback') })
+          : t('backlog.memberUnassigned', { key: updated.itemKey })
       );
     } catch (err) {
-      showError(err, 'No se pudo asignar el responsable.');
+      showError(err, t('backlog.assignError'));
     }
   };
 
@@ -289,12 +291,12 @@ export function BacklogPage() {
       }
       if (failedCount === 0) {
         setSelectedIds([]);
-        showSuccess(`${succeeded.length} tareas actualizadas (${label}).`);
+        showSuccess(t('backlog.bulkUpdated', { count: succeeded.length, label }));
       } else {
         setSelectedIds((prev) => prev.filter((id) => !succeeded.some((u) => u.id === id)));
         showError(
           firstError,
-          `${succeeded.length} actualizadas y ${failedCount} fallaron (${label}). Recarga para sincronizar.`
+          t('backlog.bulkPartial', { ok: succeeded.length, failed: failedCount, label })
         );
         void loadData();
       }
@@ -322,7 +324,7 @@ export function BacklogPage() {
         prev.map((it) => (it.id === u1.id ? u1 : it.id === u2.id ? u2 : it))
       );
     } catch (err) {
-      showError(err, 'No se pudo reordenar la prioridad.');
+      showError(err, t('backlog.reorderError'));
     }
   };
 
@@ -336,37 +338,37 @@ export function BacklogPage() {
         setItems((prev) => prev.map((it) => (it.id === updated.id ? updated : it)));
         return updated;
       } catch (err) {
-        showError(err, 'No se pudo cambiar el estado de la tarea.');
+        showError(err, t('backlog.transitionError'));
         return null;
       }
     },
-    [showError]
+    [showError, t]
   );
 
   const handleItemDeleted = useCallback(
     (deleted: BacklogItem) => {
       setItems((prev) => prev.filter((it) => it.id !== deleted.id));
       showUndo(
-        `Tarea ${deleted.itemKey} eliminada`,
+        t('backlog.deletedToast', { key: deleted.itemKey }),
         async () => {
           try {
             const restored = await itemApi.restoreItem(deleted.id);
             setItems((prev) => [...prev, restored]);
           } catch (err) {
-            showError(err, 'No se pudo restaurar la tarea.');
+            showError(err, t('backlog.restoreError'));
           }
         },
         5000
       );
     },
-    [showError, showUndo]
+    [showError, showUndo, t]
   );
 
   if (loadingProject) {
     return (
       <div className="flex flex-1 items-center justify-center p-10 text-sm text-text-secondary">
         <Loader2 className="mr-2 h-4 w-4 animate-spin text-accent" />
-        Cargando proyecto…
+        {t('backlog.loadingProject')}
       </div>
     );
   }
@@ -375,23 +377,23 @@ export function BacklogPage() {
     return (
       <div className="flex flex-1 items-center justify-center p-6">
         <div className="w-full max-w-md rounded-lg border border-border-subtle bg-surface p-6 text-center">
-          <h1 className="text-base font-semibold">Selecciona o crea un proyecto</h1>
+          <h1 className="text-base font-semibold">{t('backlog.noProjectTitle')}</h1>
           <p className="mt-2 text-sm text-text-secondary">
-            Necesitas un proyecto activo para gestionar el backlog.
+            {t('backlog.noProjectSubtitle')}
           </p>
           <div className="mt-5 flex justify-center gap-2">
             <Link
               to="/"
               className="rounded-md border border-border-subtle bg-surface px-3.5 py-2 text-sm font-medium text-text-primary hover:bg-app"
             >
-              Volver al inicio
+              {t('common.backHome')}
             </Link>
             <button
               type="button"
               onClick={() => openModal(selectedTeam ? 'project' : 'team')}
               className="rounded-md bg-accent px-3.5 py-2 text-sm font-medium text-white hover:bg-accent-hover cursor-pointer"
             >
-              {selectedTeam ? 'Crear proyecto' : 'Crear equipo'}
+              {selectedTeam ? t('backlog.createProject') : t('backlog.createTeam')}
             </button>
           </div>
         </div>
@@ -409,20 +411,20 @@ export function BacklogPage() {
         <div>
           <div className="flex items-center gap-2">
             <ListTodo className="h-5 w-5 text-accent" />
-            <h1 className="text-lg font-semibold tracking-tight">Backlog</h1>
+            <h1 className="text-lg font-semibold tracking-tight">{t('backlog.title')}</h1>
             <span className="rounded border border-border-subtle bg-surface px-2 py-0.5 text-[11px] font-medium text-text-secondary">
               {METHODOLOGY_LABELS[selectedProject.methodology]}
             </span>
           </div>
           <p className="mt-1 text-xs text-text-secondary">
-            {backlogItems.length} tareas
+            {t('backlog.countTasks', { count: backlogItems.length })}
             {showPoints && (
               <>
                 {' · '}
                 <strong className="text-text-primary tabular-nums">{totalPoints} pts</strong>
                 {unestimatedCount > 0 && (
                   <span className="ml-1 text-amber-700 dark:text-amber-400">
-                    ({unestimatedCount} sin estimar)
+                    {t('backlog.unestimated', { count: unestimatedCount })}
                   </span>
                 )}
               </>
@@ -437,7 +439,7 @@ export function BacklogPage() {
             className="inline-flex items-center gap-1.5 rounded-md bg-accent px-3.5 py-2 text-xs font-medium text-white transition-colors hover:bg-accent-hover cursor-pointer"
           >
             <Plus className="h-4 w-4" />
-            Nueva tarea
+            {t('backlog.newTask')}
           </button>
         )}
       </div>
@@ -454,30 +456,30 @@ export function BacklogPage() {
             autoFocus
             value={newTitle}
             onChange={(e) => setNewTitle(e.target.value)}
-            placeholder="Título de la tarea…"
+            placeholder={t('backlog.titlePlaceholder')}
             className="min-w-[220px] flex-1 rounded-md border border-border-subtle bg-app px-3 py-2 text-sm text-text-primary outline-none focus:border-accent"
           />
           <select
             value={newType}
             onChange={(e) => setNewType(e.target.value as ItemType)}
-            aria-label="Tipo de tarea"
+            aria-label={t('backlog.typeAria')}
             className="rounded-md border border-border-subtle bg-app px-2.5 py-2 text-xs text-text-primary outline-none focus:border-accent"
           >
-            <option value="TASK">Tarea</option>
-            <option value="STORY">Historia</option>
-            <option value="BUG">Bug</option>
+            <option value="TASK">{getTypeLabel('TASK')}</option>
+            <option value="STORY">{getTypeLabel('STORY')}</option>
+            <option value="BUG">{getTypeLabel('BUG')}</option>
           </select>
           {isScrum && assignableSprints.length > 0 && (
             <select
               value={newSprintId}
               onChange={(e) => setNewSprintId(e.target.value)}
-              aria-label="Sprint destino"
+              aria-label={t('backlog.sprintAria')}
               className="rounded-md border border-border-subtle bg-app px-2.5 py-2 text-xs text-text-primary outline-none focus:border-accent"
             >
-              <option value="">Backlog (sin sprint)</option>
+              <option value="">{t('backlog.noSprintOption')}</option>
               {assignableSprints.map((s) => (
                 <option key={s.id} value={s.id}>
-                  {s.name} ({SPRINT_STATUS_LABELS[s.status]})
+                  {s.name} ({getSprintStatusLabel(s.status)})
                 </option>
               ))}
             </select>
@@ -491,7 +493,7 @@ export function BacklogPage() {
               }}
               className="rounded-md border border-border-subtle bg-surface px-3 py-2 text-xs font-medium text-text-secondary hover:text-text-primary cursor-pointer"
             >
-              Cancelar
+              {t('common.cancel')}
             </button>
             <button
               type="submit"
@@ -499,7 +501,7 @@ export function BacklogPage() {
               className="inline-flex items-center gap-1.5 rounded-md bg-accent px-3.5 py-2 text-xs font-medium text-white hover:bg-accent-hover disabled:opacity-60 cursor-pointer"
             >
               {creating && <Loader2 className="h-3.5 w-3.5 animate-spin" />}
-              Crear
+              {t('common.create')}
             </button>
           </div>
         </form>
@@ -517,7 +519,7 @@ export function BacklogPage() {
                 : 'border-border-subtle bg-surface text-text-secondary hover:text-text-primary'
             }`}
           >
-            Todo (Backlog + Planificados)
+            {t('backlog.scopeAll')}
           </button>
           <button
             type="button"
@@ -528,7 +530,7 @@ export function BacklogPage() {
                 : 'border-border-subtle bg-surface text-text-secondary hover:text-text-primary'
             }`}
           >
-            Solo Backlog
+            {t('backlog.scopeOnly')}
           </button>
           {plannedSprints.map((s) => (
             <button
@@ -552,17 +554,17 @@ export function BacklogPage() {
         {loading ? (
           <div className="flex items-center justify-center p-10 text-sm text-text-secondary">
             <Loader2 className="mr-2 h-4 w-4 animate-spin text-accent" />
-            Cargando backlog…
+            {t('backlog.loading')}
           </div>
         ) : backlogItems.length === 0 ? (
           <div className="p-10 text-center">
-            <p className="text-sm font-medium text-text-primary">No hay tareas en esta vista</p>
+            <p className="text-sm font-medium text-text-primary">{t('backlog.emptyTitle')}</p>
             <p className="mt-1 text-xs text-text-secondary">
               {canEdit
                 ? isScrum
-                  ? 'Usa el botón «Nueva tarea» para añadir items y estimarlos antes de planificar el sprint.'
-                  : 'Usa el botón «Nueva tarea» para añadir items pendientes antes de moverlos al tablero.'
-                : 'No se encontraron tareas con los filtros actuales.'}
+                  ? t('backlog.emptyScrum')
+                  : t('backlog.emptyOther')
+                : t('backlog.emptyReadOnly')}
             </p>
           </div>
         ) : (
@@ -577,20 +579,20 @@ export function BacklogPage() {
                       onChange={() =>
                         setSelectedIds(allSelected ? [] : backlogItems.map((i) => i.id))
                       }
-                      aria-label="Seleccionar todas"
+                      aria-label={t('backlog.selectAllAria')}
                       className="h-3.5 w-3.5 accent-accent cursor-pointer"
                     />
                   </th>
                 )}
-                {canEdit && <th className="w-14 px-2 py-2.5">Orden</th>}
-                <th className="w-20 px-2 py-2.5">Clave</th>
-                <th className="min-w-[220px] px-3 py-2.5">Título</th>
-                <th className="w-20 px-2 py-2.5">Tipo</th>
-                <th className="w-20 px-2 py-2.5">Prioridad</th>
-                <th className="w-24 px-2 py-2.5">Estado</th>
-                {showPoints && <th className="w-20 px-2 py-2.5">Puntos</th>}
-                {isScrum && <th className="w-36 px-2 py-2.5">Sprint</th>}
-                <th className="w-32 px-2 py-2.5">Responsable</th>
+                {canEdit && <th className="w-14 px-2 py-2.5">{t('backlog.colOrder')}</th>}
+                <th className="w-20 px-2 py-2.5">{t('backlog.colKey')}</th>
+                <th className="min-w-[220px] px-3 py-2.5">{t('backlog.colTitle')}</th>
+                <th className="w-20 px-2 py-2.5">{t('backlog.colType')}</th>
+                <th className="w-20 px-2 py-2.5">{t('backlog.colPriority')}</th>
+                <th className="w-24 px-2 py-2.5">{t('backlog.colStatus')}</th>
+                {showPoints && <th className="w-20 px-2 py-2.5">{t('backlog.colPoints')}</th>}
+                {isScrum && <th className="w-36 px-2 py-2.5">{t('backlog.colSprint')}</th>}
+                <th className="w-32 px-2 py-2.5">{t('backlog.colAssignee')}</th>
               </tr>
             </thead>
             <tbody className="divide-y divide-border-subtle">
@@ -602,7 +604,7 @@ export function BacklogPage() {
                         type="checkbox"
                         checked={selectedIds.includes(item.id)}
                         onChange={() => toggleSelect(item.id)}
-                        aria-label={`Seleccionar ${item.itemKey}`}
+                        aria-label={t('backlog.selectItemAria', { key: item.itemKey })}
                         className="h-3.5 w-3.5 accent-accent cursor-pointer"
                       />
                     </td>
@@ -614,8 +616,8 @@ export function BacklogPage() {
                           type="button"
                           disabled={idx === 0}
                           onClick={() => void handleMove(idx, -1)}
-                          title="Subir prioridad"
-                          aria-label="Subir prioridad"
+                          title={t('backlog.moveUp')}
+                          aria-label={t('backlog.moveUp')}
                           className="rounded p-1 text-text-secondary hover:bg-app hover:text-text-primary disabled:opacity-30 cursor-pointer"
                         >
                           <ArrowUp className="h-3.5 w-3.5" />
@@ -624,8 +626,8 @@ export function BacklogPage() {
                           type="button"
                           disabled={idx === backlogItems.length - 1}
                           onClick={() => void handleMove(idx, 1)}
-                          title="Bajar prioridad"
-                          aria-label="Bajar prioridad"
+                          title={t('backlog.moveDown')}
+                          aria-label={t('backlog.moveDown')}
                           className="rounded p-1 text-text-secondary hover:bg-app hover:text-text-primary disabled:opacity-30 cursor-pointer"
                         >
                           <ArrowDown className="h-3.5 w-3.5" />
@@ -646,15 +648,15 @@ export function BacklogPage() {
                       {item.isBlocked && (
                         <AlertOctagon
                           className="h-3.5 w-3.5 shrink-0 text-red-600 dark:text-red-400"
-                          aria-label="Bloqueada"
+                          aria-label={t('backlog.blockedAria')}
                         />
                       )}
                       {(item.openBlockerCount ?? 0) > 0 && (
                         <span
-                          title={`Bloqueada por ${item.openBlockerCount} tarea(s) pendiente(s)`}
+                          title={t('backlog.depTooltip', { count: item.openBlockerCount ?? 0 })}
                           className="ao-badge-warn shrink-0 rounded border px-1 py-0.5 text-[10px] font-medium tabular-nums"
                         >
-                          Dep. ({item.openBlockerCount})
+                          {t('backlog.depShort', { count: item.openBlockerCount ?? 0 })}
                         </span>
                       )}
                     </button>
@@ -663,15 +665,15 @@ export function BacklogPage() {
                     <span
                       className={`inline-block rounded border px-1.5 py-0.5 text-[10px] font-medium ${TYPE_BADGE_CLASSES[item.type]}`}
                     >
-                      {TYPE_LABELS[item.type]}
+                      {getTypeLabel(item.type)}
                     </span>
                   </td>
                   <td className="px-3 py-2 text-text-secondary">
-                    {PRIORITY_LABELS[item.priority]}
+                    {getPriorityLabel(item.priority)}
                   </td>
                   <td className="px-3 py-2">
                     <span className="rounded border border-border-subtle bg-app px-1.5 py-0.5 text-[10px] font-medium text-text-primary">
-                      {STATUS_LABELS[item.status]}
+                      {getStatusLabel(item.status)}
                     </span>
                   </td>
                   {showPoints && (
@@ -679,7 +681,7 @@ export function BacklogPage() {
                       <select
                         value={item.storyPoints ?? ''}
                         onChange={(e) => void handleChangePoints(item, e.target.value)}
-                        aria-label={`Puntos para ${item.itemKey}`}
+                        aria-label={t('backlog.pointsAria', { key: item.itemKey })}
                         className="rounded border border-border-subtle bg-app px-2 py-1 text-xs tabular-nums text-text-primary outline-none focus:border-accent cursor-pointer"
                       >
                         <option value="">—</option>
@@ -697,10 +699,10 @@ export function BacklogPage() {
                         <select
                           value={item.sprintId ?? ''}
                           onChange={(e) => void handleAssignSprint(item, e.target.value)}
-                          aria-label={`Sprint para ${item.itemKey}`}
+                          aria-label={t('backlog.sprintForAria', { key: item.itemKey })}
                           className="w-full rounded border border-border-subtle bg-app px-2 py-1 text-xs text-text-primary outline-none focus:border-accent cursor-pointer"
                         >
-                          <option value="">Sin sprint</option>
+                          <option value="">{t('backlog.noSprint')}</option>
                           {assignableSprints.map((s) => (
                             <option key={s.id} value={s.id}>
                               {s.name}
@@ -709,7 +711,7 @@ export function BacklogPage() {
                         </select>
                       ) : (
                         <span className="text-text-secondary">
-                          {item.sprintId ? sprintById.get(item.sprintId)?.name ?? 'Sprint' : 'Sin sprint'}
+                          {item.sprintId ? sprintById.get(item.sprintId)?.name ?? 'Sprint' : t('backlog.noSprint')}
                         </span>
                       )}
                     </td>
@@ -721,10 +723,10 @@ export function BacklogPage() {
                         <select
                           value={item.assigneeId ?? ''}
                           onChange={(e) => void handleAssignMember(item, e.target.value)}
-                          aria-label={`Responsable para ${item.itemKey}`}
+                          aria-label={t('backlog.assigneeForAria', { key: item.itemKey })}
                           className="w-full min-w-[120px] rounded border border-border-subtle bg-app px-2 py-1 text-xs text-text-primary outline-none focus:border-accent cursor-pointer"
                         >
-                          <option value="">Sin asignar</option>
+                          <option value="">{t('backlog.unassigned')}</option>
                           {members.map((m) => (
                             <option key={m.userId} value={m.userId}>
                               {m.name}
@@ -738,7 +740,7 @@ export function BacklogPage() {
                         <span className="truncate text-text-secondary">{item.assigneeName}</span>
                       </div>
                     ) : (
-                      <span className="text-text-secondary/60">Sin asignar</span>
+                      <span className="text-text-secondary/60">{t('backlog.unassigned')}</span>
                     )}
                   </td>
                 </tr>
@@ -752,7 +754,7 @@ export function BacklogPage() {
       {canEdit && selectedIds.length > 0 && (
         <div className="ao-popover fixed bottom-5 left-1/2 z-30 flex -translate-x-1/2 flex-wrap items-center gap-2 rounded-lg border border-border-subtle bg-surface-elevated px-4 py-2.5 text-xs ring-1 ring-black/5 dark:ring-white/5">
           <span className="font-semibold text-text-primary tabular-nums">
-            {selectedIds.length} seleccionada{selectedIds.length === 1 ? '' : 's'}
+            {t(selectedIds.length === 1 ? 'backlog.selectedOne' : 'backlog.selectedMany', { count: selectedIds.length })}
           </span>
           <span className="h-4 w-px bg-border-subtle" />
           <select
@@ -768,11 +770,11 @@ export function BacklogPage() {
                 void handleBulkUpdate({ sprintId: v }, 'Sprint');
               }
             }}
-            aria-label="Mover seleccionadas a sprint"
+            aria-label={t('backlog.bulkSprintAria')}
             className="rounded border border-border-subtle bg-app px-2 py-1 text-xs text-text-primary outline-none"
           >
-            <option value="">Mover a…</option>
-            <option value="__BACKLOG__">Backlog (sin sprint)</option>
+            <option value="">{t('backlog.bulkMoveTo')}</option>
+            <option value="__BACKLOG__">{t('backlog.noSprintOption')}</option>
             {assignableSprints.map((s) => (
               <option key={s.id} value={s.id}>
                 {s.name}
@@ -786,15 +788,15 @@ export function BacklogPage() {
               const v = e.target.value as Priority | '';
               e.target.value = '';
               if (!v) return;
-              void handleBulkUpdate({ priority: v }, PRIORITY_LABELS[v]);
+              void handleBulkUpdate({ priority: v }, getPriorityLabel(v));
             }}
-            aria-label="Cambiar prioridad en lote"
+            aria-label={t('backlog.bulkPriorityAria')}
             className="rounded border border-border-subtle bg-app px-2 py-1 text-xs text-text-primary outline-none"
           >
-            <option value="">Prioridad…</option>
+            <option value="">{t('backlog.bulkPriority')}</option>
             {(['LOW', 'MEDIUM', 'HIGH', 'CRITICAL'] as Priority[]).map((p) => (
               <option key={p} value={p}>
-                {PRIORITY_LABELS[p]}
+                {getPriorityLabel(p)}
               </option>
             ))}
           </select>
@@ -805,12 +807,12 @@ export function BacklogPage() {
               const v = e.target.value;
               e.target.value = '';
               if (!v) return;
-              void handleBulkUpdate({ assigneeId: v }, 'Responsable');
+              void handleBulkUpdate({ assigneeId: v }, t('backlog.colAssignee'));
             }}
-            aria-label="Asignar responsable en lote"
+            aria-label={t('backlog.bulkAssigneeAria')}
             className="rounded border border-border-subtle bg-app px-2 py-1 text-xs text-text-primary outline-none"
           >
-            <option value="">Asignar a…</option>
+            <option value="">{t('backlog.bulkAssignTo')}</option>
             {members.map((m) => (
               <option key={m.userId} value={m.userId}>
                 {m.name}
@@ -821,7 +823,7 @@ export function BacklogPage() {
             type="button"
             onClick={() => setSelectedIds([])}
             className="ml-1 inline-flex items-center rounded p-1 text-text-secondary hover:bg-app hover:text-text-primary cursor-pointer"
-            title="Deseleccionar"
+            title={t('backlog.deselect')}
           >
             <X className="h-3.5 w-3.5" />
           </button>

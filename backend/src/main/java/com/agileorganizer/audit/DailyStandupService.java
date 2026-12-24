@@ -8,6 +8,7 @@ import com.agileorganizer.item.ItemStatus;
 import com.agileorganizer.project.Project;
 import com.agileorganizer.security.TeamAccessGuard;
 import com.agileorganizer.user.User;
+import org.springframework.context.i18n.LocaleContextHolder;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -134,23 +135,47 @@ public class DailyStandupService {
                                  List<StandupItemSummary> today,
                                  List<StandupItemSummary> blockers) {
         boolean includeAssignee = "team".equals(scope);
-        String header = includeAssignee
-                ? "**Daily Standup del equipo — " + projectName + " (" + date + ")**"
-                : "**Daily Standup — " + authorName + " (" + date + ")**";
+        String lang = LocaleContextHolder.getLocale().getLanguage();
+        boolean isEn = "en".equalsIgnoreCase(lang);
+        boolean isFr = "fr".equalsIgnoreCase(lang);
+
+        String header;
+        if (isEn) {
+            header = includeAssignee
+                    ? "**Team Daily Standup — " + projectName + " (" + date + ")**"
+                    : "**Daily Standup — " + authorName + " (" + date + ")**";
+        } else if (isFr) {
+            header = includeAssignee
+                    ? "**Daily Standup d'équipe — " + projectName + " (" + date + ")**"
+                    : "**Daily Standup — " + authorName + " (" + date + ")**";
+        } else {
+            header = includeAssignee
+                    ? "**Daily Standup del equipo — " + projectName + " (" + date + ")**"
+                    : "**Daily Standup — " + authorName + " (" + date + ")**";
+        }
 
         StringBuilder sb = new StringBuilder();
         sb.append(header).append("\n\n");
 
-        sb.append("**Ayer**\n");
-        appendItems(sb, yesterday, includeAssignee, false, "_Sin cierres o envíos a revisión registrados._");
+        sb.append(isEn ? "**Yesterday**\n" : isFr ? "**Hier**\n" : "**Ayer**\n");
+        appendItems(sb, yesterday, includeAssignee, false,
+                isEn ? "_No completed items or review handoffs recorded._"
+                        : isFr ? "_Aucune tâche terminée ni passée en revue._"
+                        : "_Sin cierres o envíos a revisión registrados._");
         sb.append("\n");
 
-        sb.append("**Hoy**\n");
-        appendItems(sb, today, includeAssignee, false, "_Sin tareas en progreso ahora mismo._");
+        sb.append(isEn ? "**Today**\n" : isFr ? "**Aujourd'hui**\n" : "**Hoy**\n");
+        appendItems(sb, today, includeAssignee, false,
+                isEn ? "_No tasks in progress right now._"
+                        : isFr ? "_Aucune tâche en cours pour le moment._"
+                        : "_Sin tareas en progreso ahora mismo._");
         sb.append("\n");
 
-        sb.append("**Bloqueos**\n");
-        appendItems(sb, blockers, includeAssignee, true, "_Sin bloqueos activos._");
+        sb.append(isEn ? "**Blockers**\n" : isFr ? "**Blocages**\n" : "**Bloqueos**\n");
+        appendItems(sb, blockers, includeAssignee, true,
+                isEn ? "_No active blockers._"
+                        : isFr ? "_Aucun blocage actif._"
+                        : "_Sin bloqueos activos._");
 
         return sb.toString().trim();
     }
