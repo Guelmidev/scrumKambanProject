@@ -90,7 +90,7 @@ export function TaskListView({
                   <div className="flex items-center gap-1.5">
                     {item.isBlocked && (
                       <AlertOctagon
-                        className="h-3.5 w-3.5 shrink-0 text-red-600 dark:text-red-400"
+                        className="h-3.5 w-3.5 shrink-0 text-rose-600 dark:text-rose-400"
                         aria-label="Bloqueada"
                       />
                     )}

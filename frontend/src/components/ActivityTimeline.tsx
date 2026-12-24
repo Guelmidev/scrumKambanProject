@@ -1,7 +1,7 @@
 import { Link } from 'react-router-dom';
-import { Activity, ArrowRight, Link2, Loader2, Sparkles, UserCheck } from 'lucide-react';
+import { Activity, ArrowRight, GitCommitHorizontal, Link2, Loader2, Sparkles, UserCheck } from 'lucide-react';
 import { Avatar } from './Avatar';
-import { formatLocalDateTime, STATUS_LABELS } from '../utils/methodology';
+import { formatLocalDateTime, getStatusLabel } from '../utils/methodology';
 import type { ActivityLogEntry, ItemStatus } from '../types/api';
 
 interface ActivityTimelineProps {
@@ -13,7 +13,8 @@ interface ActivityTimelineProps {
 
 function formatStatus(val: string | null): string {
   if (!val) return '—';
-  return STATUS_LABELS[val as ItemStatus] ?? val;
+  const known = ['BACKLOG', 'TODO', 'IN_PROGRESS', 'IN_REVIEW', 'DONE'] as const;
+  return known.includes(val as ItemStatus) ? getStatusLabel(val as ItemStatus) : val;
 }
 
 function describeEntry(entry: ActivityLogEntry): { label: string; Icon: typeof Activity } {
@@ -51,6 +52,25 @@ function describeEntry(entry: ActivityLogEntry): { label: string; Icon: typeof A
           : `eliminó dependencia: ${entry.oldValue ?? ''}`,
         Icon: Link2,
       };
+    case 'githubCommitConfirmed': {
+      const val = entry.newValue ?? '';
+      if (val.startsWith('LINKED:')) {
+        return {
+          label: `confirmó commit ${val.slice('LINKED:'.length)}`,
+          Icon: GitCommitHorizontal,
+        };
+      }
+      if (val.startsWith('DISMISSED:')) {
+        return {
+          label: `descartó commit ${val.slice('DISMISSED:'.length)}`,
+          Icon: GitCommitHorizontal,
+        };
+      }
+      return {
+        label: `actualizó enlace de GitHub${val ? ` (${val})` : ''}`,
+        Icon: GitCommitHorizontal,
+      };
+    }
     default:
       return {
         label: `actualizó ${entry.field}${entry.newValue ? ` → ${entry.newValue}` : ''}`,

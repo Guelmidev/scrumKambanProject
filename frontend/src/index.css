@@ -135,6 +135,15 @@ textarea:focus-visible {
   box-shadow: 0 0 0 2px color-mix(in srgb, var(--accent-primary) 40%, transparent);
 }
 
+/* Hide browser native search clear button so custom clear icon does not duplicate */
+input[type='search']::-webkit-search-decoration,
+input[type='search']::-webkit-search-cancel-button,
+input[type='search']::-webkit-search-results-button,
+input[type='search']::-webkit-search-results-decoration {
+  -webkit-appearance: none;
+  appearance: none;
+}
+
 /* Markdown prose inside task drawer */
 .ao-markdown p {
   margin: 0.45rem 0;

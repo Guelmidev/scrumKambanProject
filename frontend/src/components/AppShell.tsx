@@ -1,26 +1,15 @@
 import { useCallback, useEffect, useRef, useState, type FormEvent } from 'react';
 import { Link, NavLink, Outlet, useLocation, useNavigate, useParams } from 'react-router-dom';
 import {
-  BarChart3,
-  CalendarDays,
   ChevronDown,
-  FolderKanban,
   FolderPlus,
-  Inbox,
-  Kanban,
   KeyRound,
-  LayoutGrid,
-  ListTodo,
   Loader2,
   LogOut,
-  MessageCircle,
   Moon,
-  Repeat,
   Search,
-  Settings,
   Sun,
   UserPlus,
-  Users,
   X,
 } from 'lucide-react';
 import { useAuth } from '../context/AuthContext';
@@ -34,17 +23,19 @@ import { CreateTeamProjectModal } from './CreateTeamProjectModal';
 import { NotificationBell } from './NotificationBell';
 import { LanguageSelector } from './LanguageSelector';
 import { Avatar } from './Avatar';
+import { ModuleLogo } from './ModuleLogo';
 import { getRoleLabel, getVisibleModules, METHODOLOGY_LABELS, type AppModuleKey } from '../utils/methodology';
 
-const MODULE_NAV_META: Record<AppModuleKey, { label: string; to: string; icon: typeof Kanban }> = {
-  board: { label: 'Tablero', to: '/board', icon: Kanban },
-  calendar: { label: 'Calendario', to: '/calendar', icon: CalendarDays },
-  backlog: { label: 'Backlog', to: '/backlog', icon: ListTodo },
-  sprints: { label: 'Sprints', to: '/sprints', icon: Repeat },
-  metrics: { label: 'Métricas', to: '/metrics', icon: BarChart3 },
-  chat: { label: 'Chat', to: '/chat', icon: MessageCircle },
-  team: { label: 'Equipo', to: '/team', icon: Users },
-  settings: { label: 'Ajustes', to: '/settings', icon: Settings },
+const MODULE_NAV_META: Record<AppModuleKey, { label: string; to: string }> = {
+  board: { label: 'Tablero', to: '/board' },
+  calendar: { label: 'Calendario', to: '/calendar' },
+  backlog: { label: 'Backlog', to: '/backlog' },
+  sprints: { label: 'Sprints', to: '/sprints' },
+  metrics: { label: 'Métricas', to: '/metrics' },
+  chat: { label: 'Chat', to: '/chat' },
+  team: { label: 'Equipo', to: '/team' },
+  activity: { label: 'Actividad', to: '/activity' },
+  settings: { label: 'Ajustes', to: '/settings' },
 };
 
 export function AppShell() {
@@ -150,8 +141,10 @@ export function AppShell() {
     },
   });
 
-  const visibleModules = selectedProject ? getVisibleModules(selectedProject.methodology) : [];
-  const projectScopedRoutes = ['/board', '/calendar', '/backlog', '/sprints', '/metrics', '/settings'];
+  const visibleModules = selectedProject
+    ? getVisibleModules(selectedProject.methodology, selectedTeam?.myRole)
+    : [];
+  const projectScopedRoutes = ['/board', '/calendar', '/backlog', '/sprints', '/metrics', '/activity', '/settings'];
   const isProjectRoute =
     Boolean(selectedProject) &&
     (location.pathname.startsWith('/projects/') || projectScopedRoutes.includes(location.pathname));
@@ -194,14 +187,14 @@ export function AppShell() {
   return (
     <div className="min-h-screen bg-app text-text-primary flex flex-col">
       <header className="sticky top-0 z-30 h-14 border-b border-border-subtle bg-surface px-4 flex items-center gap-3">
-        {/* 1. Botón cuadrícula 9 puntos (Home /) */}
+        {/* 1. Logo adaptativo Agile Organizer (Home /) */}
         <Link
           to="/"
           aria-label={t('shell.goHomeAria')}
           title="Inicio"
-          className="inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-md text-text-secondary transition-colors hover:bg-app hover:text-accent"
+          className="group inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-[10px] transition-transform duration-150 hover:scale-105"
         >
-          <LayoutGrid className="h-5 w-5" />
+          <ModuleLogo name="brand" variant="tile" size="md" />
         </Link>
 
         {/* 2. Selector de equipo / proyecto */}
@@ -357,7 +350,7 @@ export function AppShell() {
                 }`
               }
             >
-              <Inbox className="h-3.5 w-3.5" />
+              <ModuleLogo name="my-work" variant="glyph" size="xs" />
               {t('nav.myWork')}
             </NavLink>
             <NavLink
@@ -368,7 +361,7 @@ export function AppShell() {
                 }`
               }
             >
-              <FolderKanban className="h-3.5 w-3.5" />
+              <ModuleLogo name="projects" variant="glyph" size="xs" />
               {t('nav.projects')}
             </NavLink>
             <NavLink
@@ -379,7 +372,7 @@ export function AppShell() {
                 }`
               }
             >
-              <Users className="h-3.5 w-3.5" />
+              <ModuleLogo name="team" variant="glyph" size="xs" />
               {t('nav.team')}
             </NavLink>
             <NavLink
@@ -390,7 +383,7 @@ export function AppShell() {
                 }`
               }
             >
-              <MessageCircle className="h-3.5 w-3.5" />
+              <ModuleLogo name="chat" variant="glyph" size="xs" />
               {t('nav.chat')}
               {chatUnread > 0 && (
                 <span className="ml-0.5 inline-flex h-4 min-w-[16px] items-center justify-center rounded-full bg-red-600 px-1 text-[10px] font-semibold leading-none text-white tabular-nums">
@@ -575,7 +568,7 @@ export function AppShell() {
               }`
             }
           >
-            <Inbox className="h-3.5 w-3.5" />
+            <ModuleLogo name="my-work" variant="glyph" size="xs" />
             {t('nav.myWork')}
           </NavLink>
           <NavLink
@@ -586,7 +579,7 @@ export function AppShell() {
               }`
             }
           >
-            <FolderKanban className="h-3.5 w-3.5" />
+            <ModuleLogo name="projects" variant="glyph" size="xs" />
             {t('nav.projects')}
           </NavLink>
           <NavLink
@@ -597,7 +590,7 @@ export function AppShell() {
               }`
             }
           >
-            <Users className="h-3.5 w-3.5" />
+            <ModuleLogo name="team" variant="glyph" size="xs" />
             {t('nav.team')}
           </NavLink>
           <NavLink
@@ -608,7 +601,7 @@ export function AppShell() {
               }`
             }
           >
-            <MessageCircle className="h-3.5 w-3.5" />
+            <ModuleLogo name="chat" variant="glyph" size="xs" />
             {t('nav.chat')}
             {chatUnread > 0 && (
               <span className="ml-0.5 inline-flex h-4 min-w-[16px] items-center justify-center rounded-full bg-red-600 px-1 text-[10px] font-semibold leading-none text-white tabular-nums">
@@ -628,7 +621,6 @@ export function AppShell() {
           {visibleModules.map((mod) => {
             const meta = MODULE_NAV_META[mod.key];
             if (!meta) return null;
-            const Icon = meta.icon;
             const to =
               mod.key === 'chat' && selectedProject
                 ? `/chat?project=${selectedProject.id}`
@@ -646,7 +638,7 @@ export function AppShell() {
                   }`
                 }
               >
-                <Icon className="h-3.5 w-3.5 shrink-0" />
+                <ModuleLogo name={mod.key} variant="glyph" size="xs" />
                 {label}
               </NavLink>
             );

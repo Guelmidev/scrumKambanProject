@@ -7,6 +7,7 @@ import com.agileorganizer.item.BacklogItem;
 import com.agileorganizer.item.BacklogItemRepository;
 import com.agileorganizer.security.AuthenticatedUser;
 import com.agileorganizer.security.TeamAccessGuard;
+import com.agileorganizer.team.TeamRole;
 import org.springframework.data.domain.PageRequest;
 import org.springframework.http.HttpStatus;
 import org.springframework.security.core.annotation.AuthenticationPrincipal;
@@ -43,7 +44,13 @@ public class ActivityController {
             @PathVariable UUID projectId,
             @RequestParam(defaultValue = "30") int limit,
             @AuthenticationPrincipal AuthenticatedUser principal) {
-        teamAccessGuard.requireProjectMembership(projectId, principal.id());
+        teamAccessGuard.requireProjectRole(
+                projectId,
+                principal.id(),
+                TeamRole.OWNER,
+                TeamRole.PO,
+                TeamRole.SM
+        );
         int safeLimit = Math.max(1, Math.min(limit, 100));
         return auditLogRepository.findRecentByProjectId(projectId, PageRequest.of(0, safeLimit))
                 .stream()

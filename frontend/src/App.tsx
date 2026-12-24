@@ -23,6 +23,7 @@ const ProjectsPage = lazy(() => import('./pages/ProjectsPage').then((m) => ({ de
 const TeamPage = lazy(() => import('./pages/TeamPage').then((m) => ({ default: m.TeamPage })));
 const SettingsPage = lazy(() => import('./pages/SettingsPage').then((m) => ({ default: m.SettingsPage })));
 const MyWorkPage = lazy(() => import('./pages/MyWorkPage').then((m) => ({ default: m.MyWorkPage })));
+const ActivityPage = lazy(() => import('./pages/ActivityPage').then((m) => ({ default: m.ActivityPage })));
 
 function PageFallback() {
   const { t } = useI18n();
@@ -61,6 +62,7 @@ export function App() {
                       <Route path="/projects" element={<ProjectsPage />} />
                       <Route path="/team" element={<TeamPage />} />
                       <Route path="/teams" element={<Navigate to="/team" replace />} />
+                      <Route path="/activity" element={<ActivityPage />} />
                       <Route path="/settings" element={<SettingsPage />} />
 
                       <Route path="/projects/:projectId/board" element={<BoardPage />} />
@@ -70,6 +72,7 @@ export function App() {
                       <Route path="/projects/:projectId/metrics" element={<MetricsPage />} />
                       <Route path="/projects/:projectId/chat" element={<ChatPage />} />
                       <Route path="/projects/:projectId/team" element={<TeamPage />} />
+                      <Route path="/projects/:projectId/activity" element={<ActivityPage />} />
                       <Route path="/projects/:projectId/settings" element={<SettingsPage />} />
                     </Route>
                   </Route>

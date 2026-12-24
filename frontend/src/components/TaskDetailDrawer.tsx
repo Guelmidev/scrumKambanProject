@@ -1149,7 +1149,9 @@ export function TaskDetailDrawer({
             {/* Bloqueo */}
             <div
               className={`rounded-lg border p-3 ${
-                isBlocked ? 'ao-badge-danger' : 'border-border-subtle bg-app/40'
+                isBlocked
+                  ? 'border-rose-300/60 bg-rose-500/10 dark:border-rose-400/25 dark:bg-rose-500/10'
+                  : 'border-border-subtle bg-app/40'
               }`}
             >
               <label className="flex cursor-pointer items-center gap-2 text-xs font-medium text-text-primary">
@@ -1174,9 +1176,9 @@ export function TaskDetailDrawer({
                       }
                     }
                   }}
-                  className="h-4 w-4 accent-red-600 disabled:opacity-50"
+                  className="h-4 w-4 accent-rose-500 disabled:opacity-50"
                 />
-                <AlertOctagon className="h-3.5 w-3.5 text-red-600 dark:text-red-400" />
+                <AlertOctagon className="h-3.5 w-3.5 text-rose-600 dark:text-rose-400" />
                 Marcar como bloqueada
               </label>
               {isBlocked && (
@@ -1196,12 +1198,12 @@ export function TaskDetailDrawer({
                       }
                     }}
                     placeholder="Motivo del bloqueo…"
-                    className={`mt-2 w-full rounded-md border bg-surface px-2.5 py-1.5 text-xs text-text-primary outline-none focus:border-red-500 disabled:opacity-60 ${
-                      blockReasonError ? 'border-red-500' : 'border-red-200 dark:border-red-900/70'
+                    className={`mt-2 w-full rounded-md border bg-surface px-2.5 py-1.5 text-xs text-text-primary outline-none focus:border-rose-400 disabled:opacity-60 ${
+                      blockReasonError ? 'border-rose-500' : 'border-rose-300/60 dark:border-rose-400/25'
                     }`}
                   />
                   {blockReasonError && (
-                    <p className="mt-1 text-[11px] font-medium text-red-700 dark:text-red-300">
+                    <p className="mt-1 text-[11px] font-medium text-rose-700 dark:text-rose-300">
                       Escribe el motivo del bloqueo para guardarlo.
                     </p>
                   )}

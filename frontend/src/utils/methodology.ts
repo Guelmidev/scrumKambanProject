@@ -148,6 +148,7 @@ export type AppModuleKey =
   | 'metrics'
   | 'chat'
   | 'team'
+  | 'activity'
   | 'settings';
 
 export interface AppModuleDef {
@@ -209,6 +210,13 @@ const ALL_MODULES: AppModuleDef[] = [
     phase: 2,
   },
   {
+    key: 'activity',
+    label: 'Actividad',
+    description: 'Auditoría de cambios del proyecto',
+    path: '/activity',
+    phase: 2,
+  },
+  {
     key: 'settings',
     label: 'Integraciones y Ajustes',
     description: 'GitHub, WIP y metodología',
@@ -217,13 +225,16 @@ const ALL_MODULES: AppModuleDef[] = [
   },
 ];
 
-export function getVisibleModules(methodology: Methodology): AppModuleDef[] {
+export function getVisibleModules(methodology: Methodology, role?: TeamRole): AppModuleDef[] {
   return ALL_MODULES.filter((mod) => {
     if (mod.key === 'team') {
       return false; // Team lives at Team-level header navigation
     }
     if (mod.key === 'sprints' && methodology !== 'SCRUM') {
       return false;
+    }
+    if (mod.key === 'activity' && !canManageItems(role)) {
+      return false; // Audit log restricted to OWNER / PO / SM
     }
     return true;
   }).map((mod) => ({

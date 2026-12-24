@@ -60,7 +60,7 @@ export function KanbanCard({
   const isHigh = !item.isBlocked && item.priority === 'HIGH';
 
   const leftBorderClass = item.isBlocked
-    ? 'border-l-[3px] border-l-red-500'
+    ? 'border-l-[3px] border-l-rose-400/80'
     : isCritical
       ? 'border-l-[3px] border-l-amber-500'
       : isHigh
@@ -116,7 +116,7 @@ export function KanbanCard({
         isDragging ? 'opacity-45 scale-[0.98] ring-2 ring-accent/30' : ''
       } ${
         item.isBlocked
-          ? 'border-red-300 bg-red-50/30 hover:border-red-400 dark:border-red-900/70 dark:bg-red-950/20'
+          ? 'border-border-subtle bg-surface hover:border-rose-400/50'
           : 'border-border-subtle bg-surface hover:border-accent/60'
       }`}
     >
@@ -146,7 +146,7 @@ export function KanbanCard({
             {item.isBlocked ? (
               <div
                 title={item.blockReason ?? 'Tarea bloqueada'}
-                className="ao-badge-danger mt-2 inline-flex max-w-full items-center gap-1 rounded border px-1.5 py-0.5 text-[10px] font-medium"
+                className="mt-2 inline-flex max-w-full items-center gap-1 rounded border border-rose-300/60 bg-rose-500/10 px-1.5 py-0.5 text-[10px] font-medium text-rose-700 dark:border-rose-400/25 dark:bg-rose-500/10 dark:text-rose-300"
               >
                 <AlertOctagon className="h-3 w-3 shrink-0" />
                 <span className="truncate">{item.blockReason || 'Bloqueada'}</span>
@@ -259,7 +259,7 @@ export function KanbanCard({
             {item.isBlocked && (
               <div
                 title={item.blockReason ?? 'Tarea bloqueada'}
-                className="ao-badge-danger mt-2 inline-flex max-w-full items-center gap-1 rounded border px-1.5 py-0.5 text-[11px] font-medium"
+                className="mt-2 inline-flex max-w-full items-center gap-1 rounded border border-rose-300/60 bg-rose-500/10 px-1.5 py-0.5 text-[11px] font-medium text-rose-700 dark:border-rose-400/25 dark:bg-rose-500/10 dark:text-rose-300"
               >
                 <AlertOctagon className="h-3 w-3 shrink-0" />
                 <span className="truncate">{item.blockReason || 'Bloqueada'}</span>

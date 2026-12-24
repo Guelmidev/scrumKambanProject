@@ -1,36 +1,26 @@
-import { useEffect, useMemo, useState, type ComponentType } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { Link } from 'react-router-dom';
 import {
-  Activity,
   AlertOctagon,
-  BarChart3,
-  Calendar,
   Check,
   Clock,
   Eye,
   FolderPlus,
   GitCommitHorizontal,
-  Inbox,
-  IterationCcw,
-  KanbanSquare,
   KeyRound,
-  ListTodo,
   Loader2,
-  MessageCircle,
   PlayCircle,
   Send,
-  Settings,
   Sparkles,
   UserPlus,
-  Users,
 } from 'lucide-react';
-import { calendarApi, itemApi, projectApi, sprintApi } from '../api/endpoints';
+import { calendarApi, itemApi, sprintApi } from '../api/endpoints';
 import { useAuth } from '../context/AuthContext';
 import { useWorkspace } from '../context/WorkspaceContext';
 import { useToast } from '../components/ToastProvider';
 import { useI18n } from '../i18n/I18nContext';
-import { ActivityTimeline } from '../components/ActivityTimeline';
 import { DailyStandupModal } from '../components/DailyStandupModal';
+import { ModuleLogo } from '../components/ModuleLogo';
 import {
   formatLocalTime,
   getStatusLabel,
@@ -39,18 +29,7 @@ import {
   METHODOLOGY_LABELS,
   type AppModuleKey,
 } from '../utils/methodology';
-import type { ActivityLogEntry, BacklogItem, CalendarEntry, ItemStatus, Sprint } from '../types/api';
-
-const MODULE_ICONS: Record<AppModuleKey, ComponentType<{ className?: string }>> = {
-  board: KanbanSquare,
-  calendar: Calendar,
-  backlog: ListTodo,
-  sprints: IterationCcw,
-  metrics: BarChart3,
-  chat: MessageCircle,
-  team: Users,
-  settings: Settings,
-};
+import type { BacklogItem, CalendarEntry, ItemStatus, Sprint } from '../types/api';
 
 export function HomePage() {
   const { user } = useAuth();
@@ -60,7 +39,6 @@ export function HomePage() {
   const [items, setItems] = useState<BacklogItem[]>([]);
   const [sprints, setSprints] = useState<Sprint[]>([]);
   const [todayEvents, setTodayEvents] = useState<CalendarEntry[]>([]);
-  const [activity, setActivity] = useState<ActivityLogEntry[]>([]);
   const [loadingItems, setLoadingItems] = useState(false);
   const [busyItemId, setBusyItemId] = useState<string | null>(null);
   const [dailyModalOpen, setDailyModalOpen] = useState(false);
@@ -70,7 +48,6 @@ export function HomePage() {
       setItems([]);
       setSprints([]);
       setTodayEvents([]);
-      setActivity([]);
       return;
     }
     let active = true;
@@ -88,14 +65,12 @@ export function HomePage() {
         .getCalendar(selectedProject.id, dayStart.toISOString(), dayEnd.toISOString())
         .then((res) => res.items.filter((en) => en.kind === 'EVENT'))
         .catch(() => [] as CalendarEntry[]),
-      projectApi.listActivity(selectedProject.id, 10).catch(() => [] as ActivityLogEntry[]),
     ])
-      .then(([itemsData, sprintsData, eventsData, activityData]) => {
+      .then(([itemsData, sprintsData, eventsData]) => {
         if (!active) return;
         setItems(itemsData);
         setSprints(sprintsData);
         setTodayEvents(eventsData);
-        setActivity(activityData);
       })
       .finally(() => {
         if (active) setLoadingItems(false);
@@ -115,10 +90,6 @@ export function HomePage() {
       });
       setItems((prev) => prev.map((it) => (it.id === updated.id ? updated : it)));
       showSuccess(t('home.transitionSuccess', { key: updated.itemKey, status: getStatusLabel(targetStatus) }));
-      projectApi
-        .listActivity(selectedProject.id, 10)
-        .then((act) => setActivity(act))
-        .catch(() => {});
     } catch (err) {
       showError(err, t('home.transitionError'));
     } finally {
@@ -208,9 +179,7 @@ export function HomePage() {
     return (
       <div className="flex flex-1 items-center justify-center p-6">
         <div className="w-full max-w-lg rounded-lg border border-border-subtle bg-surface p-8 text-center">
-          <div className="mx-auto flex h-11 w-11 items-center justify-center rounded-lg bg-accent/10 text-accent">
-            <KanbanSquare className="h-5 w-5" />
-          </div>
+          <ModuleLogo name="brand" variant="tile" size="lg" className="mx-auto" />
           <h1 className="mt-4 text-lg font-semibold tracking-tight">
             {teams.length === 0
               ? 'Bienvenido a Agile Organizer'
@@ -258,7 +227,7 @@ export function HomePage() {
     );
   }
 
-  const visibleModules = getVisibleModules(selectedProject.methodology);
+  const visibleModules = getVisibleModules(selectedProject.methodology, selectedTeam?.myRole);
 
   const getModuleBadge = (key: AppModuleKey): { text: string; tone: 'accent' | 'neutral' } | null => {
     if (key === 'board') {
@@ -344,7 +313,7 @@ export function HomePage() {
               to="/my-work"
               className="inline-flex items-center gap-1.5 rounded-md border border-border-subtle bg-surface px-2.5 py-1.5 text-xs font-medium text-text-primary transition-colors hover:border-accent hover:text-accent"
             >
-              <Inbox className="h-3.5 w-3.5 text-accent" />
+              <ModuleLogo name="my-work" variant="glyph" size="xs" />
               {t('nav.myWork')}
             </Link>
             <button
@@ -529,7 +498,6 @@ export function HomePage() {
 
         <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-4">
           {visibleModules.map((mod) => {
-            const Icon = MODULE_ICONS[mod.key];
             const badge = getModuleBadge(mod.key);
 
             return (
@@ -539,9 +507,12 @@ export function HomePage() {
                 className="group flex flex-col rounded-lg border border-border-subtle bg-surface p-5 transition-colors hover:border-accent"
               >
                 <div className="flex items-start justify-between gap-2">
-                  <div className="flex h-10 w-10 items-center justify-center rounded-md border border-border-subtle bg-app text-text-primary transition-colors group-hover:border-accent group-hover:text-accent">
-                    <Icon className="h-5 w-5" />
-                  </div>
+                  <ModuleLogo
+                    name={mod.key}
+                    variant="tile"
+                    size="lg"
+                    className="transition-transform duration-150 group-hover:scale-105"
+                  />
                   {badge && (
                     <span
                       className={`max-w-[140px] truncate rounded-md border px-2 py-0.5 text-[11px] font-medium ${
@@ -563,21 +534,6 @@ export function HomePage() {
             );
           })}
         </div>
-      </section>
-
-      {/* Actividad reciente del proyecto */}
-      <section aria-labelledby="actividad-heading" className="rounded-lg border border-border-subtle bg-surface p-5 space-y-3">
-        <div className="flex items-center gap-2">
-          <Activity className="h-4 w-4 text-accent" />
-          <h2 id="actividad-heading" className="text-sm font-semibold tracking-tight text-text-primary">
-            {t('home.recentActivity')}
-          </h2>
-        </div>
-        <ActivityTimeline
-          entries={activity}
-          loading={loadingItems}
-          emptyText={t('home.noActivity')}
-        />
       </section>
 
       {selectedTeam && (

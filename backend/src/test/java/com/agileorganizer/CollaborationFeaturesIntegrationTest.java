@@ -154,7 +154,7 @@ class CollaborationFeaturesIntegrationTest {
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$[?(@.type == 'DEPENDENCY_UNBLOCKED')]").isNotEmpty());
 
-        // Activity timeline endpoints return entries with actorName and itemKey
+        // Activity timeline endpoints return entries with actorName and itemKey for OWNER
         mockMvc.perform(get("/api/projects/{id}/activity", f.projectId)
                         .param("limit", "10")
                         .cookie(f.ownerCookie))
@@ -163,7 +163,18 @@ class CollaborationFeaturesIntegrationTest {
                 .andExpect(jsonPath("$[0].actorName").value("Owner Collab"))
                 .andExpect(jsonPath("$[0].itemKey").isNotEmpty());
 
+        // DEV is forbidden from viewing project-wide activity audit log
+        mockMvc.perform(get("/api/projects/{id}/activity", f.projectId)
+                        .param("limit", "10")
+                        .cookie(f.devCookie))
+                .andExpect(status().isForbidden());
+
+        // Both OWNER and DEV can still inspect activity for a specific task
         mockMvc.perform(get("/api/items/{id}/activity", taskB).cookie(f.ownerCookie))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$[?(@.field == 'dependency')]").isNotEmpty());
+
+        mockMvc.perform(get("/api/items/{id}/activity", taskB).cookie(f.devCookie))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$[?(@.field == 'dependency')]").isNotEmpty());
 
